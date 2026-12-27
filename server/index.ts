@@ -181,13 +181,15 @@ app.post("/api/order", (req, res) => {
 if (process.env.NODE_ENV === "production") {
   const dist = path.resolve(__dirname, "../dist");
   app.use(express.static(dist));
-  app.get("*", (_req, res) => {
+  app.get("/{*splat}", (_req, res) => {
     res.sendFile(path.join(dist, "index.html"));
   });
 }
 
-app.listen(PORT, "127.0.0.1", () => {
-  console.log("Fieldform server on http://127.0.0.1:" + PORT);
+const HOST = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
+
+app.listen(PORT, HOST, () => {
+  console.log("Fieldform server on http://" + HOST + ":" + PORT);
   if (!modelConfigured()) {
     console.log("ANTHROPIC_API_KEY is not set. Design requests will stay unavailable.");
   }
