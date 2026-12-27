@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { realizeRecipe, publicDesign } from "../src/engine/design";
 import { quoteDesign } from "../src/engine/pricing";
 import { validateRecipe } from "../src/engine/validate";
-import { designFromPrompt, modelConfigured, ModelUnavailableError, reviseDesign } from "./model";
+import { DESIGN_UNAVAILABLE, designFromPrompt, modelConfigured, ModelUnavailableError, reviseDesign } from "./model";
 import type { GeometryRecipe } from "../src/engine/types";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,7 +47,6 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     modelConfigured: modelConfigured(),
-    modelKey: "XAI_API_KEY",
   });
 });
 
@@ -59,8 +58,8 @@ app.post("/api/design", rateLimit, async (req, res) => {
   }
   if (!modelConfigured()) {
     res.status(503).json({
-      error: "Design needs the model. Add XAI_API_KEY on the server, then try again.",
-      code: "MODEL_KEY_MISSING",
+      error: DESIGN_UNAVAILABLE,
+      code: "MODEL_UNAVAILABLE",
     });
     return;
   }
@@ -85,19 +84,19 @@ app.post("/api/design", rateLimit, async (req, res) => {
     res.json(publicDesign(result));
   } catch (error) {
     if (error instanceof ModelUnavailableError) {
-      res.status(503).json({ error: error.message, code: "MODEL_KEY_MISSING" });
+      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
       return;
     }
-    const message = error instanceof Error ? error.message : "Design failed.";
-    res.status(500).json({ error: message });
+    console.error(error);
+    res.status(500).json({ error: DESIGN_UNAVAILABLE });
   }
 });
 
 app.post("/api/revise", rateLimit, async (req, res) => {
   if (!modelConfigured()) {
     res.status(503).json({
-      error: "Design needs the model. Add XAI_API_KEY on the server, then try again.",
-      code: "MODEL_KEY_MISSING",
+      error: DESIGN_UNAVAILABLE,
+      code: "MODEL_UNAVAILABLE",
     });
     return;
   }
@@ -117,8 +116,12 @@ app.post("/api/revise", rateLimit, async (req, res) => {
     const result = await realizeRecipe(envelope.recipe, quantityOf(req.body?.quantity), true);
     res.json(publicDesign(result));
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not apply that change.";
-    res.status(500).json({ error: message });
+    if (error instanceof ModelUnavailableError) {
+      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
+      return;
+    }
+    console.error(error);
+    res.status(500).json({ error: DESIGN_UNAVAILABLE });
   }
 });
 
@@ -186,6 +189,6 @@ if (process.env.NODE_ENV === "production") {
 app.listen(PORT, "127.0.0.1", () => {
   console.log("Fieldform server on http://127.0.0.1:" + PORT);
   if (!modelConfigured()) {
-    console.log("XAI_API_KEY is not set. Design requests will ask for the model key.");
+    console.log("ANTHROPIC_API_KEY is not set. Design requests will stay unavailable.");
   }
 });

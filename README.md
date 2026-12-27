@@ -24,17 +24,17 @@ Then open [http://127.0.0.1:8787](http://127.0.0.1:8787).
 
 ## Model key
 
-Design and part edits call the model only when someone presses **Design** or **Apply**. The key stays on the server.
+Design and part edits call Claude through Anthropic's Messages API only when someone presses **Design** or **Apply**. The key stays on the server.
 
 Set this environment variable:
 
 ```bash
-export XAI_API_KEY=your_key_here
+export ANTHROPIC_API_KEY=your_key_here
 ```
 
-`XAI_API_KEY` is an API key from the [Grok console](https://console.x.ai). Optional overrides: `XAI_MODEL` (default `grok-4.7`) and `XAI_API_BASE` (default `https://api.x.ai/v1`).
+`ANTHROPIC_API_KEY` is a Claude API key from the [Claude Console](https://console.anthropic.com). The default model is `claude-sonnet-5-6`. Optional override: `ANTHROPIC_MODEL`.
 
-If `XAI_API_KEY` is missing, Fieldform does **not** fall back to presets. The page says that design needs the model.
+If `ANTHROPIC_API_KEY` is missing, Fieldform does **not** fall back to presets. The page says that design is unavailable right now.
 
 ## What you can do
 

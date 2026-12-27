@@ -1,17 +1,21 @@
 import { DESIGN_SYSTEM_PROMPT, EDIT_SYSTEM_PROMPT } from "./prompt";
+import { DESIGN_JSON_SCHEMA } from "./schema";
 import { validateRecipe } from "../src/engine/validate";
 import type { GeometryRecipe } from "../src/engine/types";
 
-const MODEL_ID = process.env.XAI_MODEL || "grok-4.7";
-const API_BASE = process.env.XAI_API_BASE || "https://api.x.ai/v1";
+const MODEL_ID = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
+const API_BASE = process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";
+const API_VERSION = process.env.ANTHROPIC_VERSION || "2023-06-01";
+
+export const DESIGN_UNAVAILABLE = "Design is unavailable right now.";
 
 export function modelConfigured(): boolean {
-  return Boolean(process.env.XAI_API_KEY && process.env.XAI_API_KEY.trim());
+  return Boolean(process.env.ANTHROPIC_API_KEY && process.env.ANTHROPIC_API_KEY.trim());
 }
 
 export class ModelUnavailableError extends Error {
   constructor() {
-    super("Design needs the model. Set XAI_API_KEY on the server.");
+    super(DESIGN_UNAVAILABLE);
     this.name = "ModelUnavailableError";
   }
 }
@@ -33,27 +37,42 @@ function extractJson(text: string): unknown {
   return JSON.parse(raw.slice(start, end + 1));
 }
 
+function textFromContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const texts = content
+    .filter((block): block is { type?: string; text?: string } => Boolean(block) && typeof block === "object")
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text as string);
+  return texts.join("\n").trim();
+}
+
 async function complete(system: string, user: string): Promise<string> {
-  const key = process.env.XAI_API_KEY?.trim();
+  const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw new ModelUnavailableError();
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120000);
   try {
-    const response = await fetch(API_BASE + "/chat/completions", {
+    const response = await fetch(API_BASE + "/v1/messages", {
       method: "POST",
       headers: {
+        "x-api-key": key,
         Authorization: "Bearer " + key,
-        "Content-Type": "application/json",
+        "anthropic-version": API_VERSION,
+        "content-type": "application/json",
       },
       body: JSON.stringify({
         model: MODEL_ID,
-        temperature: 0.4,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
+        max_tokens: 16000,
+        system,
+        messages: [{ role: "user", content: user }],
+        output_config: {
+          format: {
+            type: "json_schema",
+            schema: DESIGN_JSON_SCHEMA,
+          },
+        },
       }),
       signal: controller.signal,
     });
@@ -62,9 +81,10 @@ async function complete(system: string, user: string): Promise<string> {
       throw new Error("The design model returned " + response.status + ". " + detail.slice(0, 240));
     }
     const payload = (await response.json()) as {
-      choices?: { message?: { content?: string } }[];
+      content?: unknown;
+      stop_reason?: string;
     };
-    const content = payload.choices?.[0]?.message?.content;
+    const content = textFromContent(payload.content);
     if (!content) throw new Error("The design model returned an empty response.");
     return content;
   } finally {

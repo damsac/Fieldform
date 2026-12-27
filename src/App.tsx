@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Studio from "./Studio";
 import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
 import type { BuiltMesh, ColorSpec, DesignResult, GeometryRecipe, MaterialId } from "./engine/types";
@@ -42,20 +42,12 @@ export default function App() {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [modelReady, setModelReady] = useState<boolean | null>(null);
   const [design, setDesign] = useState<ApiDesign | null>(null);
   const [quantity, setQuantity] = useState<1 | 5 | 25>(1);
   const [selectedPart, setSelectedPart] = useState<string | null>(null);
   const [partEdit, setPartEdit] = useState("");
   const [showFiles, setShowFiles] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
-
-  useEffect(() => {
-    fetch("/api/health")
-      .then((response) => response.json())
-      .then((payload: { modelConfigured?: boolean }) => setModelReady(Boolean(payload.modelConfigured)))
-      .catch(() => setModelReady(false));
-  }, []);
 
   const recipe = design?.recipe ?? null;
   const selectedName = useMemo(() => {
@@ -215,11 +207,6 @@ export default function App() {
             {busy ? "Designing…" : "Design"}
           </button>
         </div>
-        {modelReady === false && !notice && (
-          <div className="ff-notice">
-            Design needs the model. Add the <code>XAI_API_KEY</code> secret on the server, then press Design. Fieldform will not substitute a catalog item.
-          </div>
-        )}
         {notice && <div className="ff-notice">{notice}</div>}
         <div className="ff-starters">
           {STARTERS.map((starter) => (
