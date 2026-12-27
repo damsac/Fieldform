@@ -1,0 +1,194 @@
+import express from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { realizeRecipe, publicDesign } from "../src/engine/design";
+import { quoteDesign } from "../src/engine/pricing";
+import { validateRecipe } from "../src/engine/validate";
+import { DESIGN_UNAVAILABLE, designFromPrompt, modelConfigured, ModelUnavailableError, reviseDesign } from "./model";
+import type { GeometryRecipe } from "../src/engine/types";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+const PORT = Number(process.env.PORT || 8787);
+const WINDOW_MS = 10 * 60 * 1000;
+const MAX_PER_WINDOW = 12;
+const hits = new Map<string, number[]>();
+const orders: { id: string; title: string; total: number; createdAt: string }[] = [];
+
+app.use(express.json({ limit: "1mb" }));
+
+function clientIp(req: express.Request): string {
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+
+function rateLimit(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
+  if (recent.length >= MAX_PER_WINDOW) {
+    res.status(429).json({ error: "Too many design requests. Wait a few minutes and try again." });
+    return;
+  }
+  recent.push(now);
+  hits.set(ip, recent);
+  next();
+}
+
+function quantityOf(value: unknown): 1 | 5 | 25 {
+  return value === 5 || value === 25 ? value : 1;
+}
+
+function cleanPrompt(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value.trim().slice(0, 2000);
+}
+
+app.get("/api/health", (_req, res) => {
+  res.json({
+    ok: true,
+    modelConfigured: modelConfigured(),
+  });
+});
+
+app.post("/api/design", rateLimit, async (req, res) => {
+  const prompt = cleanPrompt(req.body?.prompt);
+  if (!prompt) {
+    res.status(400).json({ error: "Describe the piece you want, then press Design." });
+    return;
+  }
+  if (!modelConfigured()) {
+    res.status(503).json({
+      error: DESIGN_UNAVAILABLE,
+      code: "MODEL_UNAVAILABLE",
+    });
+    return;
+  }
+  try {
+    const envelope = await designFromPrompt(prompt);
+    let recipe = envelope.recipe;
+    let requested: GeometryRecipe | undefined;
+    if (!envelope.manufacturable && envelope.closestBuildable) {
+      requested = envelope.recipe;
+      recipe = envelope.closestBuildable;
+    }
+    const result = await realizeRecipe(recipe, quantityOf(req.body?.quantity), true);
+    if (requested) {
+      result.requestedRecipe = requested;
+      result.manufacturing.closestNote =
+        envelope.manufacturingNotes ||
+        result.manufacturing.closestNote ||
+        "The original request could not be manufactured as described, so this is the closest buildable version of the same design.";
+    } else if (envelope.manufacturingNotes && result.manufacturing.closestNote) {
+      result.manufacturing.closestNote += " " + envelope.manufacturingNotes;
+    }
+    res.json(publicDesign(result));
+  } catch (error) {
+    if (error instanceof ModelUnavailableError) {
+      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
+      return;
+    }
+    console.error(error);
+    res.status(500).json({ error: DESIGN_UNAVAILABLE });
+  }
+});
+
+app.post("/api/revise", rateLimit, async (req, res) => {
+  if (!modelConfigured()) {
+    res.status(503).json({
+      error: DESIGN_UNAVAILABLE,
+      code: "MODEL_UNAVAILABLE",
+    });
+    return;
+  }
+  const instruction = cleanPrompt(req.body?.instruction);
+  if (!instruction) {
+    res.status(400).json({ error: "Describe the change you want." });
+    return;
+  }
+  try {
+    const current = validateRecipe(req.body?.recipe, cleanPrompt(req.body?.recipe?.sourcePrompt) || "custom piece");
+    const envelope = await reviseDesign(
+      current,
+      instruction,
+      typeof req.body?.partId === "string" ? req.body.partId : undefined,
+      typeof req.body?.partName === "string" ? req.body.partName : undefined,
+    );
+    const result = await realizeRecipe(envelope.recipe, quantityOf(req.body?.quantity), true);
+    res.json(publicDesign(result));
+  } catch (error) {
+    if (error instanceof ModelUnavailableError) {
+      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
+      return;
+    }
+    console.error(error);
+    res.status(500).json({ error: DESIGN_UNAVAILABLE });
+  }
+});
+
+app.post("/api/rebuild", async (req, res) => {
+  try {
+    const recipe = validateRecipe(req.body?.recipe, cleanPrompt(req.body?.recipe?.sourcePrompt) || "custom piece");
+    if (typeof req.body?.material === "string") {
+      recipe.material = req.body.material;
+    }
+    if (req.body?.color && typeof req.body.color === "object") {
+      recipe.color = {
+        name: String(req.body.color.name || recipe.color.name).slice(0, 40),
+        hex: String(req.body.color.hex || recipe.color.hex),
+      };
+    }
+    const validated = validateRecipe(recipe, recipe.sourcePrompt);
+    if (typeof req.body?.material === "string") {
+      const { MATERIAL_MAP, isMaterialId } = await import("../src/engine/materials");
+      const nextMaterial = String(req.body.material);
+      if (isMaterialId(nextMaterial)) {
+        validated.material = nextMaterial;
+        validated.process = MATERIAL_MAP[nextMaterial].process;
+        validated.exportKind = MATERIAL_MAP[nextMaterial].fileKind;
+      }
+    }
+    const result = await realizeRecipe(validated, quantityOf(req.body?.quantity), false);
+    res.json(publicDesign(result));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not rebuild that design.";
+    res.status(400).json({ error: message });
+  }
+});
+
+app.post("/api/quote", (req, res) => {
+  try {
+    const recipe = validateRecipe(req.body?.recipe, "custom piece");
+    const volume = Number(req.body?.volumeMm3) || 1000;
+    res.json(quoteDesign(recipe, volume, quantityOf(req.body?.quantity)));
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Could not quote." });
+  }
+});
+
+app.post("/api/order", (req, res) => {
+  const title = typeof req.body?.title === "string" ? req.body.title.slice(0, 90) : "Custom piece";
+  const total = Number(req.body?.total) || 0;
+  const id = "FF-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+  const order = { id, title, total, createdAt: new Date().toISOString() };
+  orders.push(order);
+  res.json({
+    ok: true,
+    order,
+    message: "Order " + id + " is confirmed. This prototype does not take payment.",
+  });
+});
+
+if (process.env.NODE_ENV === "production") {
+  const dist = path.resolve(__dirname, "../dist");
+  app.use(express.static(dist));
+  app.get("*", (_req, res) => {
+    res.sendFile(path.join(dist, "index.html"));
+  });
+}
+
+app.listen(PORT, "127.0.0.1", () => {
+  console.log("Fieldform server on http://127.0.0.1:" + PORT);
+  if (!modelConfigured()) {
+    console.log("ANTHROPIC_API_KEY is not set. Design requests will stay unavailable.");
+  }
+});

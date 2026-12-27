@@ -1,0 +1,385 @@
+import { useMemo, useState } from "react";
+import Studio from "./Studio";
+import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
+import type { BuiltMesh, ColorSpec, DesignResult, GeometryRecipe, MaterialId } from "./engine/types";
+
+const STARTERS = [
+  { label: "Case Insert", prompt: "a drop-in divided tray for a fishing case" },
+  { label: "Rod Tube Mount", prompt: "a clamp that holds a fly rod tube to a roof rack" },
+  { label: "Car Rack", prompt: "a low cargo rack for a small SUV roof" },
+  { label: "Ti Windscreen", prompt: "a fold-flat titanium windscreen for a backpacking stove" },
+  { label: "Pot Stand", prompt: "a packable stand that holds a camp pot over a stove" },
+  { label: "Camp Drawer", prompt: "a single camp kitchen drawer box" },
+  { label: "Custom Cooler", prompt: "a hard cooler sized for a weekend of food and ice" },
+  { label: "Handlebar Mount", prompt: "a handlebar mount for a small bike light" },
+  { label: "Frame Bag", prompt: "a bike frame bag with a roll-top" },
+  { label: "Pack Insert", prompt: "a removable insert that organizes a hiking pack" },
+];
+
+interface ApiDesign extends Omit<DesignResult, "mesh" | "requestedRecipe"> {
+  mesh: BuiltMesh;
+  requestedRecipe: GeometryRecipe | null;
+}
+
+function formatWeight(grams: number): string {
+  return grams >= 1000 ? (grams / 1000).toFixed(2) + " kg" : Math.round(grams) + " g";
+}
+
+function formatDims(dims: { length: number; width: number; height: number }): string {
+  return Math.round(dims.length) + " × " + Math.round(dims.width) + " × " + Math.round(dims.height) + " mm";
+}
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as { error?: string };
+    return payload.error || "Something went wrong.";
+  } catch {
+    return "Something went wrong.";
+  }
+}
+
+export default function App() {
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [design, setDesign] = useState<ApiDesign | null>(null);
+  const [quantity, setQuantity] = useState<1 | 5 | 25>(1);
+  const [selectedPart, setSelectedPart] = useState<string | null>(null);
+  const [partEdit, setPartEdit] = useState("");
+  const [showFiles, setShowFiles] = useState(false);
+  const [orderMessage, setOrderMessage] = useState("");
+
+  const recipe = design?.recipe ?? null;
+  const selectedName = useMemo(() => {
+    if (!design || !selectedPart) return "";
+    return design.mesh.parts.find((part) => part.id === selectedPart)?.name ?? selectedPart;
+  }, [design, selectedPart]);
+
+  const applyDesign = (payload: ApiDesign) => {
+    setDesign(payload);
+    setSelectedPart(null);
+    setPartEdit("");
+    setShowFiles(false);
+    setOrderMessage("");
+    if (payload.manufacturing.closestNote) setNotice(payload.manufacturing.closestNote);
+    else setNotice("");
+  };
+
+  const runDesign = async (text = prompt) => {
+    const request = text.trim();
+    if (!request || busy) return;
+    setPrompt(request);
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/design", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: request, quantity }),
+      });
+      if (!response.ok) {
+        setNotice(await readError(response));
+        return;
+      }
+      applyDesign((await response.json()) as ApiDesign);
+    } catch {
+      setNotice("Could not reach the design server.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rebuild = async (next: { material?: MaterialId; color?: ColorSpec; quantity?: 1 | 5 | 25 }) => {
+    if (!design) return;
+    const qty = next.quantity ?? quantity;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/rebuild", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipe: design.recipe,
+          material: next.material,
+          color: next.color,
+          quantity: qty,
+        }),
+      });
+      if (!response.ok) {
+        setNotice(await readError(response));
+        return;
+      }
+      const payload = (await response.json()) as ApiDesign;
+      setDesign(payload);
+      setQuantity(qty);
+    } catch {
+      setNotice("Could not update that option.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyPartEdit = async () => {
+    if (!design || !selectedPart || !partEdit.trim() || busy) return;
+    setBusy(true);
+    try {
+      const response = await fetch("/api/revise", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipe: design.recipe,
+          partId: selectedPart,
+          partName: selectedName,
+          instruction: partEdit.trim(),
+          quantity,
+        }),
+      });
+      if (!response.ok) {
+        setNotice(await readError(response));
+        return;
+      }
+      applyDesign((await response.json()) as ApiDesign);
+    } catch {
+      setNotice("Could not apply that change.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const placeOrder = async () => {
+    if (!design) return;
+    const response = await fetch("/api/order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: design.recipe.title, total: design.quote.total }),
+    });
+    const payload = (await response.json()) as { message?: string };
+    setOrderMessage(payload.message || "Order confirmed.");
+  };
+
+  const downloadFile = () => {
+    if (!design) return;
+    const blob = new Blob([design.fileText], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = design.fileName;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const materials = recipe
+    ? MATERIALS.filter((material) => {
+        if (material.id === recipe.material) return true;
+        if (recipe.process === "sew") return material.process === "sew";
+        if (recipe.process === "print") return material.process === "print";
+        if (recipe.process === "sheet") return material.process === "sheet";
+        if (recipe.process === "cnc") return material.id === "birch_plywood" || material.id === "alu_5052";
+        if (recipe.process === "mold") return material.id === "hdpe" || material.id === "birch_plywood";
+        return false;
+      })
+    : [];
+  const colors = recipe ? colorsForMaterial(recipe.material) : [];
+
+  return (
+    <div className="ff-shell">
+      <header className="ff-topbar">
+        <div className="ff-brand">
+          <strong>Fieldform</strong>
+          <span>Custom outdoor gear, made to order</span>
+        </div>
+      </header>
+
+      <section>
+        <div className="ff-prompt-bar">
+          <input
+            className="ff-prompt-input"
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void runDesign();
+              }
+            }}
+            placeholder="Describe the gear you imagine, in your own words..."
+          />
+          <button className="ff-design-btn" type="button" onClick={() => void runDesign()} disabled={busy}>
+            {busy ? "Designing…" : "Design"}
+          </button>
+        </div>
+        {notice && <div className="ff-notice">{notice}</div>}
+        <div className="ff-starters">
+          {STARTERS.map((starter) => (
+            <button
+              key={starter.label}
+              type="button"
+              className="ff-chip"
+              onClick={() => setPrompt(starter.prompt)}
+            >
+              {starter.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {!design && (
+        <div className="ff-empty">
+          Type what you want made. Fieldform designs that piece, shows it as a studio shot, and lets you order it. Starting points above only fill the prompt; they are not a catalog.
+        </div>
+      )}
+
+      {design && recipe && (
+        <main className="ff-studio">
+          <div className="ff-stage-col">
+            <Studio mesh={design.mesh} recipe={recipe} selectedPart={selectedPart} onSelectPart={setSelectedPart} />
+            {selectedPart && (
+              <div className="ff-part-bar">
+                <strong>Selected part: {selectedName}</strong>
+                <div className="ff-part-input-row">
+                  <input
+                    value={partEdit}
+                    onChange={(event) => setPartEdit(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void applyPartEdit();
+                      }
+                    }}
+                    placeholder='Tell us what to change, like "make this thicker" or "add a mountain engraving"'
+                  />
+                  <button className="ff-apply-btn" type="button" onClick={() => void applyPartEdit()} disabled={busy}>
+                    Apply
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="ff-desc-card">
+              <strong>About this design</strong>
+              <p className="ff-muted" style={{ margin: "8px 0 0" }}>{recipe.summary}</p>
+              <ul className="ff-desc-list">
+                <li>{recipe.howItWorks}</li>
+                <li>{recipe.durability}</li>
+                <li>
+                  Weighs about {formatWeight(design.weightGrams)} ({formatDims(design.dimensionsMm)}).
+                </li>
+                {recipe.highlights.slice(0, 3).map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          <aside className="ff-panel">
+            <div>
+              <h1>{recipe.title}</h1>
+              <div className="ff-meta">
+                {MATERIAL_MAP[recipe.material].name} · {formatDims(design.dimensionsMm)} · {formatWeight(design.weightGrams)}
+              </div>
+            </div>
+
+            <div>
+              <div className="ff-label">Color · {recipe.color.name}</div>
+              <div className="ff-color-row">
+                {colors.map((color) => (
+                  <button
+                    key={color.hex}
+                    type="button"
+                    className={"ff-swatch" + (recipe.color.hex.toLowerCase() === color.hex.toLowerCase() ? " active" : "")}
+                    style={{ background: color.hex }}
+                    aria-label={color.name}
+                    onClick={() => void rebuild({ color })}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="ff-label">Material</div>
+              <div className="ff-mat-row">
+                {materials.map((material) => (
+                  <button
+                    key={material.id}
+                    type="button"
+                    className={"ff-chip" + (recipe.material === material.id ? " active" : "")}
+                    onClick={() => void rebuild({ material: material.id, color: material.colors[0] })}
+                  >
+                    {material.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="ff-label">Quantity</div>
+              <div className="ff-qty-row">
+                {([1, 5, 25] as const).map((qty) => (
+                  <button
+                    key={qty}
+                    type="button"
+                    className={quantity === qty ? "active" : ""}
+                    onClick={() => void rebuild({ quantity: qty })}
+                  >
+                    {qty === 1 ? "1 piece" : qty + " (" + (qty === 5 ? "18" : "34") + "% off)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="ff-price">
+                ${design.quote.total}
+                <small>
+                  ${design.quote.unitPrice * design.quote.quantity} + ${design.quote.shipping} shipping
+                </small>
+              </div>
+              <div className="ff-muted">Made to order · Ships in {design.quote.leadTime}</div>
+            </div>
+
+            <button className="ff-order-btn" type="button" onClick={() => void placeOrder()}>
+              Order now · ${design.quote.total}
+            </button>
+
+            <div className="ff-secondary-row">
+              <button className="ff-link" type="button" onClick={() => setShowFiles((value) => !value)}>
+                {showFiles ? "Hide design files" : "Download " + design.fileKind + " file"}
+              </button>
+            </div>
+
+            {showFiles && (
+              <div className="ff-file-card">
+                Prefer to make it yourself? Download the exact {design.fileKind} geometry.
+                <div className="ff-file-actions">
+                  <button type="button" onClick={downloadFile}>Download {design.fileKind}</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const blob = new Blob([design.fileText], { type: "text/plain" });
+                      window.open(URL.createObjectURL(blob), "_blank", "noopener");
+                    }}
+                  >
+                    Open in new tab
+                  </button>
+                  <button type="button" onClick={() => void navigator.clipboard.writeText(design.fileText)}>
+                    Copy file
+                  </button>
+                </div>
+              </div>
+            )}
+          </aside>
+        </main>
+      )}
+
+      {orderMessage && (
+        <div className="ff-modal-backdrop" onClick={() => setOrderMessage("")}>
+          <div className="ff-modal" onClick={(event) => event.stopPropagation()}>
+            <h2>Order confirmed</h2>
+            <p>{orderMessage}</p>
+            <button className="ff-order-btn" type="button" onClick={() => setOrderMessage("")}>
+              Keep designing
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
