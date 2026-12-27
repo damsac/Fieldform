@@ -34,8 +34,25 @@ async function readError(response: Response): Promise<string> {
     const payload = (await response.json()) as { error?: string };
     return payload.error || "Design failed for an unknown reason.";
   } catch {
-    return "The design server returned a response that was not a design result.";
+    return "The design server returned HTTP " + response.status + " without a design result.";
   }
+}
+
+async function waitForJob(jobId: string): Promise<ApiDesign> {
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    const response = await fetch("/api/jobs/" + encodeURIComponent(jobId));
+    if (!response.ok) {
+      throw new Error(await readError(response));
+    }
+    const payload = (await response.json()) as { status?: string; result?: ApiDesign };
+    if (payload.status === "done" && payload.result) return payload.result;
+    if (payload.status !== "pending") {
+      throw new Error("The design server returned a response that was not a design result.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error("The design request timed out.");
 }
 
 export default function App() {
@@ -74,16 +91,21 @@ export default function App() {
     try {
       const response = await fetch("/api/design", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ prompt: request, quantity }),
       });
       if (!response.ok) {
         setNotice(await readError(response));
         return;
       }
-      applyDesign((await response.json()) as ApiDesign);
-    } catch {
-      setNotice("Could not reach the design server.");
+      const started = (await response.json()) as { jobId?: string } & Partial<ApiDesign>;
+      if (started.jobId) {
+        applyDesign(await waitForJob(started.jobId));
+        return;
+      }
+      applyDesign(started as ApiDesign);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not reach the design server.");
     } finally {
       setBusy(false);
     }
@@ -137,9 +159,14 @@ export default function App() {
         setNotice(await readError(response));
         return;
       }
-      applyDesign((await response.json()) as ApiDesign);
-    } catch {
-      setNotice("Could not apply that change.");
+      const started = (await response.json()) as { jobId?: string } & Partial<ApiDesign>;
+      if (started.jobId) {
+        applyDesign(await waitForJob(started.jobId));
+        return;
+      }
+      applyDesign(started as ApiDesign);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not apply that change.");
     } finally {
       setBusy(false);
     }

@@ -16,6 +16,25 @@ const MAX_PER_WINDOW = 12;
 const hits = new Map<string, number[]>();
 const orders: { id: string; title: string; total: number; createdAt: string }[] = [];
 
+type JobState =
+  | { status: "pending"; createdAt: number }
+  | { status: "done"; createdAt: number; result: ReturnType<typeof publicDesign> }
+  | { status: "error"; createdAt: number; httpStatus: number; body: { error: string; code: string; httpStatus?: number } };
+
+const jobs = new Map<string, JobState>();
+
+function newJobId(): string {
+  return "job-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+
+function rememberJob(id: string, state: JobState): void {
+  jobs.set(id, state);
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  for (const [jobId, job] of jobs) {
+    if (job.createdAt < cutoff) jobs.delete(jobId);
+  }
+}
+
 app.use(express.json({ limit: "1mb" }));
 
 function clientIp(req: express.Request): string {
@@ -51,7 +70,34 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.post("/api/design", rateLimit, async (req, res) => {
+async function runDesignJob(prompt: string, quantity: 1 | 5 | 25) {
+  const envelope = await designFromPrompt(prompt);
+  let recipe = envelope.recipe;
+  let requested: GeometryRecipe | undefined;
+  if (!envelope.manufacturable && envelope.closestBuildable) {
+    requested = envelope.recipe;
+    recipe = envelope.closestBuildable;
+  }
+  let result;
+  try {
+    result = await realizeRecipe(recipe, quantity, true);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Geometry build failed.");
+    throw geometryBuildFailedError();
+  }
+  if (requested) {
+    result.requestedRecipe = requested;
+    result.manufacturing.closestNote =
+      envelope.manufacturingNotes ||
+      result.manufacturing.closestNote ||
+      "The original request could not be manufactured as described, so this is the closest buildable version of the same design.";
+  } else if (envelope.manufacturingNotes && result.manufacturing.closestNote) {
+    result.manufacturing.closestNote += " " + envelope.manufacturingNotes;
+  }
+  return publicDesign(result);
+}
+
+app.post("/api/design", rateLimit, (req, res) => {
   const prompt = cleanPrompt(req.body?.prompt);
   if (!prompt) {
     res.status(400).json({ error: "Describe the piece you want, then press Design." });
@@ -62,36 +108,35 @@ app.post("/api/design", rateLimit, async (req, res) => {
     res.status(missing.status).json({ error: missing.message, code: missing.code });
     return;
   }
-  try {
-    const envelope = await designFromPrompt(prompt);
-    let recipe = envelope.recipe;
-    let requested: GeometryRecipe | undefined;
-    if (!envelope.manufacturable && envelope.closestBuildable) {
-      requested = envelope.recipe;
-      recipe = envelope.closestBuildable;
-    }
-    let result;
-    try {
-      result = await realizeRecipe(recipe, quantityOf(req.body?.quantity), true);
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : "Geometry build failed.");
-      throw geometryBuildFailedError();
-    }
-    if (requested) {
-      result.requestedRecipe = requested;
-      result.manufacturing.closestNote =
-        envelope.manufacturingNotes ||
-        result.manufacturing.closestNote ||
-        "The original request could not be manufactured as described, so this is the closest buildable version of the same design.";
-    } else if (envelope.manufacturingNotes && result.manufacturing.closestNote) {
-      result.manufacturing.closestNote += " " + envelope.manufacturingNotes;
-    }
-    res.json(publicDesign(result));
-  } catch (error) {
-    const failure = publicDesignError(error);
-    console.error(failure.body.code + ": " + failure.body.error);
-    res.status(failure.status).json(failure.body);
+  const jobId = newJobId();
+  rememberJob(jobId, { status: "pending", createdAt: Date.now() });
+  res.status(202).json({ jobId, status: "pending" });
+  void runDesignJob(prompt, quantityOf(req.body?.quantity))
+    .then((result) => {
+      rememberJob(jobId, { status: "done", createdAt: Date.now(), result });
+    })
+    .catch((error) => {
+      const failure = publicDesignError(error);
+      console.error(failure.body.code + ": " + failure.body.error);
+      rememberJob(jobId, { status: "error", createdAt: Date.now(), httpStatus: failure.status, body: failure.body });
+    });
+});
+
+app.get("/api/jobs/:id", (req, res) => {
+  const job = jobs.get(String(req.params.id || ""));
+  if (!job) {
+    res.status(404).json({ error: "That design job was not found.", code: "JOB_NOT_FOUND" });
+    return;
   }
+  if (job.status === "pending") {
+    res.json({ status: "pending" });
+    return;
+  }
+  if (job.status === "error") {
+    res.status(job.httpStatus).json(job.body);
+    return;
+  }
+  res.json({ status: "done", result: job.result });
 });
 
 app.post("/api/revise", rateLimit, async (req, res) => {
@@ -105,7 +150,10 @@ app.post("/api/revise", rateLimit, async (req, res) => {
     res.status(400).json({ error: "Describe the change you want." });
     return;
   }
-  try {
+  const jobId = newJobId();
+  rememberJob(jobId, { status: "pending", createdAt: Date.now() });
+  res.status(202).json({ jobId, status: "pending" });
+  void (async () => {
     const current = validateRecipe(req.body?.recipe, cleanPrompt(req.body?.recipe?.sourcePrompt) || "custom piece");
     const envelope = await reviseDesign(
       current,
@@ -113,19 +161,21 @@ app.post("/api/revise", rateLimit, async (req, res) => {
       typeof req.body?.partId === "string" ? req.body.partId : undefined,
       typeof req.body?.partName === "string" ? req.body.partName : undefined,
     );
-    let result;
     try {
-      result = await realizeRecipe(envelope.recipe, quantityOf(req.body?.quantity), true);
+      return publicDesign(await realizeRecipe(envelope.recipe, quantityOf(req.body?.quantity), true));
     } catch (error) {
       console.error(error instanceof Error ? error.message : "Geometry build failed.");
       throw geometryBuildFailedError();
     }
-    res.json(publicDesign(result));
-  } catch (error) {
-    const failure = publicDesignError(error);
-    console.error(failure.body.code + ": " + failure.body.error);
-    res.status(failure.status).json(failure.body);
-  }
+  })()
+    .then((result) => {
+      rememberJob(jobId, { status: "done", createdAt: Date.now(), result });
+    })
+    .catch((error) => {
+      const failure = publicDesignError(error);
+      console.error(failure.body.code + ": " + failure.body.error);
+      rememberJob(jobId, { status: "error", createdAt: Date.now(), httpStatus: failure.status, body: failure.body });
+    });
 });
 
 app.post("/api/rebuild", async (req, res) => {
@@ -179,6 +229,15 @@ app.post("/api/order", (req, res) => {
     order,
     message: "Order " + id + " is confirmed. This prototype does not take payment.",
   });
+});
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "That design endpoint was not found.", code: "NOT_FOUND" });
+});
+
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(error instanceof Error ? error.message : "Server error.");
+  res.status(500).json({ error: "The design server failed while handling the request.", code: "SERVER_ERROR" });
 });
 
 if (process.env.NODE_ENV === "production") {
