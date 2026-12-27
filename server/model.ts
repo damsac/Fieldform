@@ -2,22 +2,20 @@ import { DESIGN_SYSTEM_PROMPT, EDIT_SYSTEM_PROMPT } from "./prompt";
 import { DESIGN_JSON_SCHEMA } from "./schema";
 import { validateRecipe } from "../src/engine/validate";
 import type { GeometryRecipe } from "../src/engine/types";
+import {
+  claudeRejectedError,
+  claudeResponseInvalidError,
+  DesignError,
+  keyMissingError,
+  timeoutError,
+} from "./errors";
 
 const MODEL_ID = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
 const API_BASE = process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";
-const API_VERSION = process.env.ANTHROPIC_VERSION || "2026-10-21";
-
-export const DESIGN_UNAVAILABLE = "Design is unavailable right now.";
+const API_VERSION = process.env.ANTHROPIC_VERSION || "2023-06-01";
 
 export function modelConfigured(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY && process.env.ANTHROPIC_API_KEY.trim());
-}
-
-export class ModelUnavailableError extends Error {
-  constructor() {
-    super(DESIGN_UNAVAILABLE);
-    this.name = "ModelUnavailableError";
-  }
 }
 
 interface ModelEnvelope {
@@ -33,8 +31,12 @@ function extractJson(text: string): unknown {
   const raw = fence ? fence[1] : trimmed;
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("The model did not return JSON.");
-  return JSON.parse(raw.slice(start, end + 1));
+  if (start < 0 || end <= start) throw claudeResponseInvalidError();
+  try {
+    return JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    throw claudeResponseInvalidError();
+  }
 }
 
 function textFromContent(content: unknown): string {
@@ -42,17 +44,17 @@ function textFromContent(content: unknown): string {
   if (!Array.isArray(content)) return "";
   const texts = content
     .filter((block): block is { type?: string; text?: string } => Boolean(block) && typeof block === "object")
-    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .filter((block) => (block.type === "text" || !block.type) && typeof block.text === "string")
     .map((block) => block.text as string);
   return texts.join("\n").trim();
 }
 
 async function requestModel(system: string, user: string, structured: boolean): Promise<Response> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
-  if (!key) throw new ModelUnavailableError();
+  if (!key) throw keyMissingError();
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90000);
+  const timer = setTimeout(() => controller.abort(), 45000);
   try {
     return await fetch(API_BASE + "/v1/messages", {
       method: "POST",
@@ -79,6 +81,12 @@ async function requestModel(system: string, user: string, structured: boolean): 
       }),
       signal: controller.signal,
     });
+  } catch (error) {
+    if (error instanceof DesignError) throw error;
+    if (error instanceof Error && (error.name === "AbortError" || /aborted/i.test(error.message))) {
+      throw timeoutError();
+    }
+    throw claudeRejectedError(0);
   } finally {
     clearTimeout(timer);
   }
@@ -87,7 +95,7 @@ async function requestModel(system: string, user: string, structured: boolean): 
 async function complete(system: string, user: string): Promise<string> {
   let response = await requestModel(system, user, true);
   if (response.status === 400) {
-    console.error("Claude structured output was rejected; retrying as plain JSON.");
+    console.error("Claude structured output was rejected with HTTP 400; retrying as plain JSON.");
     response = await requestModel(
       system + "\nReturn only one JSON object. Do not wrap it in markdown.",
       user,
@@ -95,36 +103,43 @@ async function complete(system: string, user: string): Promise<string> {
     );
   }
   if (!response.ok) {
-    console.error("Claude request failed with status " + response.status);
-    throw new Error("The design model returned " + response.status + ".");
+    console.error("Claude request failed with HTTP " + response.status);
+    throw claudeRejectedError(response.status);
   }
-  const payload = (await response.json()) as {
-    content?: unknown;
-    stop_reason?: string;
-  };
+  let payload: { content?: unknown };
+  try {
+    payload = (await response.json()) as { content?: unknown };
+  } catch {
+    throw claudeResponseInvalidError();
+  }
   const content = textFromContent(payload.content);
-  if (!content) throw new Error("The design model returned an empty response.");
+  if (!content) throw claudeResponseInvalidError();
   return content;
 }
 
 function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
-  const obj = (raw ?? {}) as Record<string, unknown>;
-  const recipeSource = obj.recipe ?? obj;
-  const recipe = validateRecipe(recipeSource, sourcePrompt);
-  let closest: GeometryRecipe | null = null;
-  if (obj.closestBuildable) {
-    try {
-      closest = validateRecipe(obj.closestBuildable, sourcePrompt);
-    } catch {
-      closest = null;
+  try {
+    const obj = (raw ?? {}) as Record<string, unknown>;
+    const recipeSource = obj.recipe ?? obj;
+    const recipe = validateRecipe(recipeSource, sourcePrompt);
+    let closest: GeometryRecipe | null = null;
+    if (obj.closestBuildable) {
+      try {
+        closest = validateRecipe(obj.closestBuildable, sourcePrompt);
+      } catch {
+        closest = null;
+      }
     }
+    return {
+      recipe,
+      manufacturable: obj.manufacturable !== false,
+      manufacturingNotes: typeof obj.manufacturingNotes === "string" ? obj.manufacturingNotes : "",
+      closestBuildable: closest,
+    };
+  } catch (error) {
+    if (error instanceof DesignError) throw error;
+    throw claudeResponseInvalidError();
   }
-  return {
-    recipe,
-    manufacturable: obj.manufacturable !== false,
-    manufacturingNotes: typeof obj.manufacturingNotes === "string" ? obj.manufacturingNotes : "",
-    closestBuildable: closest,
-  };
 }
 
 export async function designFromPrompt(prompt: string): Promise<ModelEnvelope> {
@@ -136,10 +151,12 @@ export async function designFromPrompt(prompt: string): Promise<ModelEnvelope> {
     const text = await complete(DESIGN_SYSTEM_PROMPT, user);
     return parseEnvelope(extractJson(text), prompt);
   } catch (error) {
-    if (error instanceof ModelUnavailableError) throw error;
+    if (error instanceof DesignError && (error.code === "KEY_MISSING" || error.code === "TIMEOUT" || error.code === "CLAUDE_REJECTED")) {
+      throw error;
+    }
     const retry = await complete(
       DESIGN_SYSTEM_PROMPT,
-      user + "\n\nYour previous reply was invalid: " + (error instanceof Error ? error.message : "unknown error") + ". Return valid JSON only.",
+      user + "\n\nYour previous reply was invalid. Return valid JSON only.",
     );
     return parseEnvelope(extractJson(retry), prompt);
   }

@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { realizeRecipe, publicDesign } from "../src/engine/design";
 import { quoteDesign } from "../src/engine/pricing";
 import { validateRecipe } from "../src/engine/validate";
-import { DESIGN_UNAVAILABLE, designFromPrompt, modelConfigured, ModelUnavailableError, reviseDesign } from "./model";
+import { designFromPrompt, modelConfigured, reviseDesign } from "./model";
+import { geometryBuildFailedError, keyMissingError, publicDesignError } from "./errors";
 import type { GeometryRecipe } from "../src/engine/types";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -57,10 +58,8 @@ app.post("/api/design", rateLimit, async (req, res) => {
     return;
   }
   if (!modelConfigured()) {
-    res.status(503).json({
-      error: DESIGN_UNAVAILABLE,
-      code: "MODEL_UNAVAILABLE",
-    });
+    const missing = keyMissingError();
+    res.status(missing.status).json({ error: missing.message, code: missing.code });
     return;
   }
   try {
@@ -71,7 +70,13 @@ app.post("/api/design", rateLimit, async (req, res) => {
       requested = envelope.recipe;
       recipe = envelope.closestBuildable;
     }
-    const result = await realizeRecipe(recipe, quantityOf(req.body?.quantity), true);
+    let result;
+    try {
+      result = await realizeRecipe(recipe, quantityOf(req.body?.quantity), true);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Geometry build failed.");
+      throw geometryBuildFailedError();
+    }
     if (requested) {
       result.requestedRecipe = requested;
       result.manufacturing.closestNote =
@@ -83,21 +88,16 @@ app.post("/api/design", rateLimit, async (req, res) => {
     }
     res.json(publicDesign(result));
   } catch (error) {
-    if (error instanceof ModelUnavailableError) {
-      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
-      return;
-    }
-    console.error(error instanceof Error ? error.message : "Design failed.");
-    res.status(500).json({ error: DESIGN_UNAVAILABLE });
+    const failure = publicDesignError(error);
+    console.error(failure.body.code + ": " + failure.body.error);
+    res.status(failure.status).json(failure.body);
   }
 });
 
 app.post("/api/revise", rateLimit, async (req, res) => {
   if (!modelConfigured()) {
-    res.status(503).json({
-      error: DESIGN_UNAVAILABLE,
-      code: "MODEL_UNAVAILABLE",
-    });
+    const missing = keyMissingError();
+    res.status(missing.status).json({ error: missing.message, code: missing.code });
     return;
   }
   const instruction = cleanPrompt(req.body?.instruction);
@@ -113,15 +113,18 @@ app.post("/api/revise", rateLimit, async (req, res) => {
       typeof req.body?.partId === "string" ? req.body.partId : undefined,
       typeof req.body?.partName === "string" ? req.body.partName : undefined,
     );
-    const result = await realizeRecipe(envelope.recipe, quantityOf(req.body?.quantity), true);
+    let result;
+    try {
+      result = await realizeRecipe(envelope.recipe, quantityOf(req.body?.quantity), true);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Geometry build failed.");
+      throw geometryBuildFailedError();
+    }
     res.json(publicDesign(result));
   } catch (error) {
-    if (error instanceof ModelUnavailableError) {
-      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
-      return;
-    }
-    console.error(error instanceof Error ? error.message : "Revision failed.");
-    res.status(500).json({ error: DESIGN_UNAVAILABLE });
+    const failure = publicDesignError(error);
+    console.error(failure.body.code + ": " + failure.body.error);
+    res.status(failure.status).json(failure.body);
   }
 });
 
@@ -191,6 +194,6 @@ const HOST = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0
 app.listen(PORT, HOST, () => {
   console.log("Fieldform server on http://" + HOST + ":" + PORT);
   if (!modelConfigured()) {
-    console.log("ANTHROPIC_API_KEY is not set. Design requests will stay unavailable.");
+    console.log("Design service is not configured. Design requests will stay unavailable.");
   }
 });

@@ -32,9 +32,9 @@ function formatDims(dims: { length: number; width: number; height: number }): st
 async function readError(response: Response): Promise<string> {
   try {
     const payload = (await response.json()) as { error?: string };
-    return payload.error || "Design is unavailable right now.";
+    return payload.error || "Design failed for an unknown reason.";
   } catch {
-    return "Design is unavailable right now.";
+    return "The design server returned a response that was not a design result.";
   }
 }
 
