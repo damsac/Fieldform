@@ -1,1 +1,54 @@
 # Fieldform
+
+Fieldform is a custom outdoor gear studio. A customer describes the piece they imagine, the studio designs that piece, and they can order it.
+
+Typed requests go through a model that writes a geometry recipe: boxes, cylinders, curves, cuts, holes, folds, hinges, panels, joins, materials, and the features the customer named. The recipe is not a lookup of catalog products. Starting-point chips only fill the prompt.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+The buyer page is at [http://127.0.0.1:5173](http://127.0.0.1:5173). The API server listens on port 8787.
+
+Production:
+
+```bash
+npm run build
+npm start
+```
+
+Then open [http://127.0.0.1:8787](http://127.0.0.1:8787).
+
+## Model key
+
+Design and part edits call the model only when someone presses **Design** or **Apply**. The key stays on the server.
+
+Set this environment variable:
+
+```bash
+export XAI_API_KEY=your_key_here
+```
+
+`XAI_API_KEY` is an API key from the [Grok console](https://console.x.ai). Optional overrides: `XAI_MODEL` (default `grok-4.7`) and `XAI_API_BASE` (default `https://api.x.ai/v1`).
+
+If `XAI_API_KEY` is missing, Fieldform does **not** fall back to presets. The page says that design needs the model.
+
+## What you can do
+
+- Describe a custom piece and press Design
+- Rotate the studio shot and click a part to change it
+- Change color, material, and quantity
+- Read a short shopping description, weight, size, and price
+- Place a prototype order with no payment
+- Download STL for printed or molded parts, or DXF for sheet, CNC, or sewn patterns
+
+## Tests
+
+```bash
+npm test
+```
+
+The tests build meshes from geometry recipes, including a hexagonal lantern with folding legs, a cooler with mountain engraving, and a cargo insert with a drawer and fold-out stove deck.
