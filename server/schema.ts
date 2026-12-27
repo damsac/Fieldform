@@ -1,15 +1,6 @@
-const vec2 = {
+const numberArray = {
   type: "array",
   items: { type: "number" },
-  minItems: 2,
-  maxItems: 2,
-} as const;
-
-const vec3 = {
-  type: "array",
-  items: { type: "number" },
-  minItems: 3,
-  maxItems: 3,
 } as const;
 
 const color = {
@@ -28,11 +19,9 @@ const solid = {
   required: ["op"],
   properties: {
     op: { type: "string" },
-    size: {
-      anyOf: [vec2, vec3],
-    },
-    at: vec3,
-    rotate: vec3,
+    size: numberArray,
+    at: numberArray,
+    rotate: numberArray,
     round: { type: "number" },
     wall: { type: "number" },
     open: { type: "string" },
@@ -40,17 +29,17 @@ const solid = {
     radiusTop: { type: "number" },
     height: { type: "number" },
     axis: { type: "string" },
-    profile: { type: "array", items: vec2 },
+    profile: { type: "array", items: numberArray },
     holes: {
       type: "array",
       items: {
         anyOf: [
-          { type: "array", items: vec2 },
+          { type: "array", items: numberArray },
           {
             type: "object",
             additionalProperties: false,
             properties: {
-              at: vec2,
+              at: numberArray,
               diameter: { type: "number" },
               length: { type: "number" },
               width: { type: "number" },
@@ -60,9 +49,9 @@ const solid = {
       },
     },
     degrees: { type: "number" },
-    path: { type: "array", items: vec3 },
+    path: { type: "array", items: numberArray },
     thickness: { type: "number" },
-    outline: { type: "array", items: vec2 },
+    outline: { type: "array", items: numberArray },
     angleDeg: { type: "number" },
     length: { type: "number" },
     width: { type: "number" },
@@ -82,7 +71,7 @@ const cut = {
     op: { type: "string" },
     diameter: { type: "number" },
     depth: { type: "number" },
-    at: vec3,
+    at: numberArray,
     axis: { type: "string" },
     length: { type: "number" },
     width: { type: "number" },

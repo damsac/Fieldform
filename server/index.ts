@@ -87,7 +87,7 @@ app.post("/api/design", rateLimit, async (req, res) => {
       res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
       return;
     }
-    console.error(error);
+    console.error(error instanceof Error ? error.message : "Design failed.");
     res.status(500).json({ error: DESIGN_UNAVAILABLE });
   }
 });
@@ -120,7 +120,7 @@ app.post("/api/revise", rateLimit, async (req, res) => {
       res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
       return;
     }
-    console.error(error);
+    console.error(error instanceof Error ? error.message : "Revision failed.");
     res.status(500).json({ error: DESIGN_UNAVAILABLE });
   }
 });

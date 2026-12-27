@@ -5,7 +5,7 @@ import type { GeometryRecipe } from "../src/engine/types";
 
 const MODEL_ID = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
 const API_BASE = process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";
-const API_VERSION = process.env.ANTHROPIC_VERSION || "2023-06-01";
+const API_VERSION = process.env.ANTHROPIC_VERSION || "2026-10-21";
 
 export const DESIGN_UNAVAILABLE = "Design is unavailable right now.";
 
@@ -47,49 +47,64 @@ function textFromContent(content: unknown): string {
   return texts.join("\n").trim();
 }
 
-async function complete(system: string, user: string): Promise<string> {
+async function requestModel(system: string, user: string, structured: boolean): Promise<Response> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw new ModelUnavailableError();
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 120000);
+  const timer = setTimeout(() => controller.abort(), 90000);
   try {
-    const response = await fetch(API_BASE + "/v1/messages", {
+    return await fetch(API_BASE + "/v1/messages", {
       method: "POST",
       headers: {
         "x-api-key": key,
-        Authorization: "Bearer " + key,
         "anthropic-version": API_VERSION,
         "content-type": "application/json",
       },
       body: JSON.stringify({
         model: MODEL_ID,
-        max_tokens: 16000,
+        max_tokens: 12000,
         system,
         messages: [{ role: "user", content: user }],
-        output_config: {
-          format: {
-            type: "json_schema",
-            schema: DESIGN_JSON_SCHEMA,
-          },
-        },
+        ...(structured
+          ? {
+              output_config: {
+                format: {
+                  type: "json_schema",
+                  schema: DESIGN_JSON_SCHEMA,
+                },
+              },
+            }
+          : {}),
       }),
       signal: controller.signal,
     });
-    if (!response.ok) {
-      const detail = await response.text();
-      throw new Error("The design model returned " + response.status + ". " + detail.slice(0, 240));
-    }
-    const payload = (await response.json()) as {
-      content?: unknown;
-      stop_reason?: string;
-    };
-    const content = textFromContent(payload.content);
-    if (!content) throw new Error("The design model returned an empty response.");
-    return content;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function complete(system: string, user: string): Promise<string> {
+  let response = await requestModel(system, user, true);
+  if (response.status === 400) {
+    console.error("Claude structured output was rejected; retrying as plain JSON.");
+    response = await requestModel(
+      system + "\nReturn only one JSON object. Do not wrap it in markdown.",
+      user,
+      false,
+    );
+  }
+  if (!response.ok) {
+    console.error("Claude request failed with status " + response.status);
+    throw new Error("The design model returned " + response.status + ".");
+  }
+  const payload = (await response.json()) as {
+    content?: unknown;
+    stop_reason?: string;
+  };
+  const content = textFromContent(payload.content);
+  if (!content) throw new Error("The design model returned an empty response.");
+  return content;
 }
 
 function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
