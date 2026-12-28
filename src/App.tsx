@@ -38,7 +38,11 @@ async function readError(response: Response): Promise<string> {
 async function waitForJob(jobId: string): Promise<unknown> {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
-    const response = await fetch("/api/jobs/" + encodeURIComponent(jobId));
+    const response = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ jobId }),
+    });
     if (!response.ok) {
       throw new Error(await readError(response));
     }

@@ -122,8 +122,8 @@ app.post("/api/design", rateLimit, (req, res) => {
     });
 });
 
-app.get("/api/jobs/:id", (req, res) => {
-  const job = jobs.get(String(req.params.id || ""));
+function sendJob(res: express.Response, jobId: string): void {
+  const job = jobs.get(jobId);
   if (!job) {
     res.status(404).json({ error: "That design job was not found.", code: "JOB_NOT_FOUND" });
     return;
@@ -137,6 +137,15 @@ app.get("/api/jobs/:id", (req, res) => {
     return;
   }
   res.json({ status: "done", result: job.result });
+}
+
+app.post("/api/jobs", (req, res) => {
+  const jobId = typeof req.body?.jobId === "string" ? req.body.jobId : "";
+  sendJob(res, jobId);
+});
+
+app.get("/api/jobs/:id", (req, res) => {
+  sendJob(res, String(req.params.id || ""));
 });
 
 app.post("/api/revise", rateLimit, async (req, res) => {
