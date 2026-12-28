@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import Studio from "./Studio";
+import { readDesignResult, type ApiDesign } from "./designGuard";
 import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
-import type { BuiltMesh, ColorSpec, DesignResult, GeometryRecipe, MaterialId } from "./engine/types";
+import type { ColorSpec, MaterialId } from "./engine/types";
 
 const STARTERS = [
   { label: "Case Insert", prompt: "a drop-in divided tray for a fishing case" },
@@ -15,11 +16,6 @@ const STARTERS = [
   { label: "Frame Bag", prompt: "a bike frame bag with a roll-top" },
   { label: "Pack Insert", prompt: "a removable insert that organizes a hiking pack" },
 ];
-
-interface ApiDesign extends Omit<DesignResult, "mesh" | "requestedRecipe"> {
-  mesh: BuiltMesh;
-  requestedRecipe: GeometryRecipe | null;
-}
 
 function formatWeight(grams: number): string {
   return grams >= 1000 ? (grams / 1000).toFixed(2) + " kg" : Math.round(grams) + " g";
@@ -38,14 +34,19 @@ async function readError(response: Response): Promise<string> {
   }
 }
 
-async function waitForJob(jobId: string): Promise<ApiDesign> {
+async function waitForJob(jobId: string): Promise<unknown> {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     const response = await fetch("/api/jobs/" + encodeURIComponent(jobId));
     if (!response.ok) {
       throw new Error(await readError(response));
     }
-    const payload = (await response.json()) as { status?: string; result?: ApiDesign };
+    let payload: { status?: string; result?: unknown };
+    try {
+      payload = (await response.json()) as { status?: string; result?: unknown };
+    } catch {
+      throw new Error("The design server returned a response that was not a design result.");
+    }
     if (payload.status === "done" && payload.result) return payload.result;
     if (payload.status !== "pending") {
       throw new Error("The design server returned a response that was not a design result.");
@@ -72,13 +73,18 @@ export default function App() {
     return design.mesh.parts.find((part) => part.id === selectedPart)?.name ?? selectedPart;
   }, [design, selectedPart]);
 
-  const applyDesign = (payload: ApiDesign) => {
-    setDesign(payload);
+  const applyDesign = (payload: unknown) => {
+    const parsed = readDesignResult(payload);
+    if (!parsed.ok) {
+      setNotice(parsed.error);
+      return;
+    }
+    setDesign(parsed.design);
     setSelectedPart(null);
     setPartEdit("");
     setShowFiles(false);
     setOrderMessage("");
-    if (payload.manufacturing.closestNote) setNotice(payload.manufacturing.closestNote);
+    if (parsed.design.manufacturing.closestNote) setNotice(parsed.design.manufacturing.closestNote);
     else setNotice("");
   };
 
@@ -98,12 +104,12 @@ export default function App() {
         setNotice(await readError(response));
         return;
       }
-      const started = (await response.json()) as { jobId?: string } & Partial<ApiDesign>;
+      const started = (await response.json()) as { jobId?: string };
       if (started.jobId) {
         applyDesign(await waitForJob(started.jobId));
         return;
       }
-      applyDesign(started as ApiDesign);
+      applyDesign(started);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not reach the design server.");
     } finally {
@@ -130,8 +136,13 @@ export default function App() {
         setNotice(await readError(response));
         return;
       }
-      const payload = (await response.json()) as ApiDesign;
-      setDesign(payload);
+      const payload = await response.json();
+      const parsed = readDesignResult(payload);
+      if (!parsed.ok) {
+        setNotice(parsed.error);
+        return;
+      }
+      setDesign(parsed.design);
       setQuantity(qty);
     } catch {
       setNotice("Could not update that option.");
@@ -159,12 +170,12 @@ export default function App() {
         setNotice(await readError(response));
         return;
       }
-      const started = (await response.json()) as { jobId?: string } & Partial<ApiDesign>;
+      const started = (await response.json()) as { jobId?: string };
       if (started.jobId) {
         applyDesign(await waitForJob(started.jobId));
         return;
       }
-      applyDesign(started as ApiDesign);
+      applyDesign(started);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not apply that change.");
     } finally {
@@ -300,7 +311,7 @@ export default function App() {
             <div>
               <h1>{recipe.title}</h1>
               <div className="ff-meta">
-                {MATERIAL_MAP[recipe.material].name} · {formatDims(design.dimensionsMm)} · {formatWeight(design.weightGrams)}
+                {(MATERIAL_MAP[recipe.material]?.name ?? "Custom material")} · {formatDims(design.dimensionsMm)} · {formatWeight(design.weightGrams)}
               </div>
             </div>
 
@@ -311,7 +322,7 @@ export default function App() {
                   <button
                     key={color.hex}
                     type="button"
-                    className={"ff-swatch" + (recipe.color.hex.toLowerCase() === color.hex.toLowerCase() ? " active" : "")}
+                    className={"ff-swatch" + ((recipe.color?.hex || "").toLowerCase() === color.hex.toLowerCase() ? " active" : "")}
                     style={{ background: color.hex }}
                     aria-label={color.name}
                     onClick={() => void rebuild({ color })}

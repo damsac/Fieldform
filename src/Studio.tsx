@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { BuiltMesh, GeometryRecipe, MaterialId } from "./engine/types";
 
@@ -34,7 +34,8 @@ function meshToGeometry(mesh: BuiltMesh): { geometry: THREE.BufferGeometry; grou
   const groups: { partId: string; start: number; count: number; color: string }[] = [];
   let current: string | null = null;
   let start = 0;
-  const sorted = [...mesh.triangles].sort((a, b) => a.partId.localeCompare(b.partId));
+  const usable = mesh.triangles.filter((tri) => typeof tri.partId === "string" && Array.isArray(tri.a) && Array.isArray(tri.b) && Array.isArray(tri.c));
+  const sorted = [...usable].sort((a, b) => a.partId.localeCompare(b.partId));
   for (const tri of sorted) {
     if (tri.partId !== current) {
       if (current) groups.push({ partId: current, start, count: positions.length / 3 - start, color: groupsColor(sorted, current) });
@@ -57,6 +58,7 @@ function groupsColor(tris: BuiltMesh["triangles"], partId: string): string {
 export default function Studio({ mesh, recipe, selectedPart, onSelectPart }: StudioProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [viewError, setViewError] = useState("");
   const stateRef = useRef({
     yaw: 0.72,
     pitch: 0.48,
@@ -83,7 +85,13 @@ export default function Studio({ mesh, recipe, selectedPart, onSelectPart }: Stu
     const wrap = wrapRef.current;
     if (!canvas || !wrap) return;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    } catch {
+      setViewError("The 3D studio view could not start in this browser.");
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -152,7 +160,12 @@ export default function Studio({ mesh, recipe, selectedPart, onSelectPart }: Stu
         target.z + Math.sin(state.pitch) * dist,
       );
       camera.lookAt(target);
-      renderer.render(scene, camera);
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        setViewError("The 3D studio view could not draw this design.");
+        return;
+      }
       raf = requestAnimationFrame(tick);
     };
     tick();
@@ -182,42 +195,47 @@ export default function Studio({ mesh, recipe, selectedPart, onSelectPart }: Stu
       }
     }
     if (!mesh || !recipe) return;
-    const { geometry, groups } = meshToGeometry(mesh);
-    const center = new THREE.Vector3(
-      (mesh.bounds.min[0] + mesh.bounds.max[0]) / 2,
-      (mesh.bounds.min[1] + mesh.bounds.max[1]) / 2,
-      (mesh.bounds.min[2] + mesh.bounds.max[2]) / 2,
-    );
-    const size = Math.max(
-      mesh.bounds.max[0] - mesh.bounds.min[0],
-      mesh.bounds.max[1] - mesh.bounds.min[1],
-      mesh.bounds.max[2] - mesh.bounds.min[2],
-      1,
-    );
-    const scale = 2.15 / size;
-    for (const group of groups) {
-      const geom = geometry.clone();
-      geom.setDrawRange(group.start, group.count);
-      const selected = selectedPart === group.partId;
-      const material = materialLook(recipe.material, group.color);
-      if (selected) {
-        material.emissive = new THREE.Color(group.color);
-        material.emissiveIntensity = 0.22;
+    try {
+      const { geometry, groups } = meshToGeometry(mesh);
+      const center = new THREE.Vector3(
+        (mesh.bounds.min[0] + mesh.bounds.max[0]) / 2,
+        (mesh.bounds.min[1] + mesh.bounds.max[1]) / 2,
+        (mesh.bounds.min[2] + mesh.bounds.max[2]) / 2,
+      );
+      const size = Math.max(
+        mesh.bounds.max[0] - mesh.bounds.min[0],
+        mesh.bounds.max[1] - mesh.bounds.min[1],
+        mesh.bounds.max[2] - mesh.bounds.min[2],
+        1,
+      );
+      const scale = 2.15 / size;
+      for (const group of groups) {
+        const geom = geometry.clone();
+        geom.setDrawRange(group.start, group.count);
+        const selected = selectedPart === group.partId;
+        const material = materialLook(recipe.material, group.color);
+        if (selected) {
+          material.emissive = new THREE.Color(group.color);
+          material.emissiveIntensity = 0.22;
+        }
+        const partMesh = new THREE.Mesh(geom, material);
+        partMesh.castShadow = true;
+        partMesh.receiveShadow = true;
+        partMesh.userData.partId = group.partId;
+        ctx.root.add(partMesh);
       }
-      const partMesh = new THREE.Mesh(geom, material);
-      partMesh.castShadow = true;
-      partMesh.receiveShadow = true;
-      partMesh.userData.partId = group.partId;
-      ctx.root.add(partMesh);
+      ctx.root.scale.setScalar(scale);
+      ctx.root.position.set(-center.x * scale, -center.y * scale, -mesh.bounds.min[2] * scale);
+      const fitted = new THREE.Box3().setFromObject(ctx.root);
+      const fittedSize = fitted.getSize(new THREE.Vector3());
+      ctx.target.copy(fitted.getCenter(new THREE.Vector3()));
+      const radius = Math.max(fittedSize.length() / 2, 0.6);
+      ctx.fitDist = (radius / Math.sin((ctx.camera.fov * Math.PI) / 360)) * 1.35;
+      geometry.dispose();
+      setViewError("");
+    } catch (error) {
+      setViewError(error instanceof Error ? error.message : "The 3D studio view could not draw this design.");
     }
-    ctx.root.scale.setScalar(scale);
-    ctx.root.position.set(-center.x * scale, -center.y * scale, -mesh.bounds.min[2] * scale);
-    const fitted = new THREE.Box3().setFromObject(ctx.root);
-    const fittedSize = fitted.getSize(new THREE.Vector3());
-    ctx.target.copy(fitted.getCenter(new THREE.Vector3()));
-    const radius = Math.max(fittedSize.length() / 2, 0.6);
-    ctx.fitDist = (radius / Math.sin((ctx.camera.fov * Math.PI) / 360)) * 1.35;
-    geometry.dispose();
   }, [mesh, recipe, selectedPart]);
 
   const pick = (clientX: number, clientY: number) => {
@@ -261,6 +279,7 @@ export default function Studio({ mesh, recipe, selectedPart, onSelectPart }: Stu
           if (moved < 6) pick(event.clientX, event.clientY);
         }}
       />
+      {viewError && <div className="ff-stage-error">{viewError}</div>}
       <div className="ff-stage-hint">{mesh ? "Drag to rotate · Click a part to edit" : "Describe a piece and press Design"}</div>
       <div className="ff-stage-ctrls">
         <button type="button" onClick={() => { stateRef.current.zoom = Math.max(0.7, stateRef.current.zoom - 0.12); }}>-</button>

@@ -252,7 +252,7 @@ export const MATERIAL_MAP: Record<MaterialId, MaterialSpec> = MATERIALS.reduce(
 );
 
 export function isMaterialId(value: string): value is MaterialId {
-  return value in MATERIAL_MAP;
+  return Object.hasOwn(MATERIAL_MAP, value);
 }
 
 export function materialsForProcess(process: ProcessId): MaterialSpec[] {
@@ -264,5 +264,5 @@ export function defaultMaterialForProcess(process: ProcessId): MaterialSpec {
 }
 
 export function colorsForMaterial(id: MaterialId): ColorSpec[] {
-  return MATERIAL_MAP[id].colors;
+  return MATERIAL_MAP[id]?.colors ?? MATERIAL_MAP.sls_nylon.colors;
 }
