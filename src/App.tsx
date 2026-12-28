@@ -26,31 +26,38 @@ function formatDims(dims: { length: number; width: number; height: number }): st
   return Math.round(dims.length) + " × " + Math.round(dims.width) + " × " + Math.round(dims.height) + " mm";
 }
 
-async function readError(response: Response): Promise<string> {
-  const fallback = "The design server returned HTTP " + response.status + " without a design result.";
-  try {
-    return errorText(await response.json(), fallback);
-  } catch {
-    return fallback;
+async function readPayload(response: Response): Promise<unknown> {
+  const raw = await response.text();
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(raw.slice(start, end + 1));
+    } catch {
+      // Fall through to the raw text.
+    }
   }
+  const trimmed = raw.trim();
+  return trimmed ? { error: trimmed.slice(0, 240) } : {};
+}
+
+function isFailurePayload(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const record = payload as Record<string, unknown>;
+  return "error" in record && !("recipe" in record) && !record.jobId;
 }
 
 async function waitForJob(jobId: string): Promise<unknown> {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
-    const response = await fetch("/api/jobs", {
+    const response = await fetch("/api/design", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ jobId }),
     });
+    const payload = (await readPayload(response)) as { status?: string; result?: unknown };
     if (!response.ok) {
-      throw new Error(await readError(response));
-    }
-    let payload: { status?: string; result?: unknown };
-    try {
-      payload = (await response.json()) as { status?: string; result?: unknown };
-    } catch {
-      throw new Error("The design server returned a response that was not a design result.");
+      throw new Error(errorText(payload, "The design server returned HTTP " + response.status + " without a design result."));
     }
     if (payload.status === "done" && payload.result) return payload.result;
     if (payload.status !== "pending") {
@@ -105,11 +112,11 @@ export default function App() {
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ prompt: request, quantity }),
       });
-      if (!response.ok) {
-        setNotice(await readError(response));
+      const started = (await readPayload(response)) as { jobId?: string };
+      if (!response.ok || isFailurePayload(started)) {
+        setNotice(errorText(started, "The design server returned HTTP " + response.status + " without a design result."));
         return;
       }
-      const started = (await response.json()) as { jobId?: string };
       if (started.jobId) {
         applyDesign(await waitForJob(started.jobId));
         return;
@@ -137,11 +144,11 @@ export default function App() {
           quantity: qty,
         }),
       });
+      const payload = await readPayload(response);
       if (!response.ok) {
-        setNotice(await readError(response));
+        setNotice(errorText(payload, "The design server returned HTTP " + response.status + " without a design result."));
         return;
       }
-      const payload = await response.json();
       const parsed = readDesignResult(payload);
       if (!parsed.ok) {
         setNotice(parsed.error);
@@ -171,11 +178,11 @@ export default function App() {
           quantity,
         }),
       });
-      if (!response.ok) {
-        setNotice(await readError(response));
+      const started = (await readPayload(response)) as { jobId?: string };
+      if (!response.ok || isFailurePayload(started)) {
+        setNotice(errorText(started, "The design server returned HTTP " + response.status + " without a design result."));
         return;
       }
-      const started = (await response.json()) as { jobId?: string };
       if (started.jobId) {
         applyDesign(await waitForJob(started.jobId));
         return;
@@ -195,7 +202,7 @@ export default function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: design.recipe.title, total: design.quote.total }),
     });
-    const payload = (await response.json()) as { message?: unknown };
+    const payload = (await readPayload(response)) as { message?: unknown };
     setOrderMessage(textOf(payload.message, "Order confirmed."));
   };
 

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-test("job status is available through POST", async () => {
-  const response = await fetch("http://127.0.0.1:8787/api/jobs", {
+test("job status is available through POST /api/design", async () => {
+  const response = await fetch("http://127.0.0.1:8787/api/design", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jobId: "job-missing" }),
