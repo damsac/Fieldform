@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import Studio from "./Studio";
 import { readDesignResult, type ApiDesign } from "./designGuard";
+import { readDesignPayload } from "./designResponse";
 import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
 import type { ColorSpec, MaterialId } from "./engine/types";
 import { errorText, textOf } from "./text";
@@ -55,8 +56,8 @@ async function waitForJob(jobId: string): Promise<unknown> {
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ jobId }),
     });
-    const payload = (await readPayload(response)) as { status?: string; result?: unknown };
-    if (!response.ok) {
+    const payload = (await readDesignPayload(response)) as { status?: string; result?: unknown };
+    if (!response.ok || isFailurePayload(payload)) {
       throw new Error(errorText(payload, "The design server returned HTTP " + response.status + " without a design result."));
     }
     if (payload.status === "done" && payload.result) return payload.result;
@@ -112,7 +113,7 @@ export default function App() {
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ prompt: request, quantity }),
       });
-      const started = (await readPayload(response)) as { jobId?: string };
+      const started = (await readDesignPayload(response)) as { jobId?: string };
       if (!response.ok || isFailurePayload(started)) {
         setNotice(errorText(started, "The design server returned HTTP " + response.status + " without a design result."));
         return;
