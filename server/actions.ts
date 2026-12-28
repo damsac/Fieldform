@@ -1,10 +1,10 @@
-import { realizeRecipe, publicDesign } from "../src/engine/design";
-import { isMaterialId, MATERIAL_MAP } from "../src/engine/materials";
-import { quoteDesign } from "../src/engine/pricing";
-import { validateRecipe } from "../src/engine/validate";
-import type { GeometryRecipe } from "../src/engine/types";
-import { DesignError, geometryBuildFailedError, keyMissingError, publicDesignError } from "./errors";
-import { designFromPrompt, modelConfigured, reviseDesign } from "./model";
+import { realizeRecipe, publicDesign } from "../src/engine/design.js";
+import { isMaterialId, MATERIAL_MAP } from "../src/engine/materials.js";
+import { quoteDesign } from "../src/engine/pricing.js";
+import { validateRecipe } from "../src/engine/validate.js";
+import type { GeometryRecipe } from "../src/engine/types.js";
+import { DesignError, geometryBuildFailedError, keyMissingError, publicDesignError } from "./errors.js";
+import { designFromPrompt, modelConfigured, reviseDesign } from "./model.js";
 
 type DesignBody = ReturnType<typeof publicDesign>;
 
@@ -257,6 +257,14 @@ export function fulfillOrder(body: unknown): ActionResult {
 
 export function healthBody(): ActionResult {
   return { status: 200, body: { ok: true, modelConfigured: modelConfigured() } };
+}
+
+export function functionCrash(error: unknown): ActionResult {
+  if (error instanceof DesignError) return publicDesignError(error);
+  const message = error instanceof Error && error.message.trim()
+    ? error.message
+    : "The design function failed before it could return a result.";
+  return { status: 500, body: { error: message, code: "FUNCTION_FAILED" } };
 }
 
 export function jsonResponse(result: ActionResult): Response {

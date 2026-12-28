@@ -1,8 +1,8 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { quoteDesign } from "../src/engine/pricing";
-import { validateRecipe } from "../src/engine/validate";
+import { quoteDesign } from "../src/engine/pricing.js";
+import { validateRecipe } from "../src/engine/validate.js";
 import {
   beginDesignJob,
   beginReviseJob,
@@ -11,9 +11,9 @@ import {
   healthBody,
   quantityOf,
   readJob,
-} from "./actions";
-import { keyMissingError } from "./errors";
-import { modelConfigured } from "./model";
+} from "./actions.js";
+import { keyMissingError } from "./errors.js";
+import { modelConfigured } from "./model.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();

@@ -1,15 +1,15 @@
-import { DESIGN_SYSTEM_PROMPT, EDIT_SYSTEM_PROMPT } from "./prompt";
-import { DESIGN_JSON_SCHEMA } from "./schema";
-import { validateRecipe } from "../src/engine/validate";
-import type { GeometryRecipe } from "../src/engine/types";
+import { DESIGN_SYSTEM_PROMPT, EDIT_SYSTEM_PROMPT } from "./prompt.js";
+import { DESIGN_JSON_SCHEMA } from "./schema.js";
+import { validateRecipe } from "../src/engine/validate.js";
+import type { GeometryRecipe } from "../src/engine/types.js";
 import {
   claudeRejectedError,
   claudeResponseInvalidError,
   DesignError,
   keyMissingError,
   timeoutError,
-} from "./errors";
-import { textOf } from "../src/text";
+} from "./errors.js";
+import { textOf } from "../src/text.js";
 
 const MODEL_ID = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
 const API_BASE = process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";

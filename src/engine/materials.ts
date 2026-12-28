@@ -1,4 +1,4 @@
-import type { ColorSpec, MaterialId, ProcessId } from "./types";
+import type { ColorSpec, MaterialId, ProcessId } from "./types.js";
 
 export interface MaterialSpec {
   id: MaterialId;

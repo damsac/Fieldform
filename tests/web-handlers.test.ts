@@ -61,3 +61,76 @@ test("published rebuild function returns a mesh without the model", async () => 
   assert.equal(payload.recipe?.title, "Camp drawer");
   assert.ok((payload.mesh?.triangles?.length || 0) > 0);
 });
+
+test("node loads the compiled published design function and returns JSON", async () => {
+  const { mkdtempSync, writeFileSync, symlinkSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const out = mkdtempSync(join(tmpdir(), "fieldform-fn-"));
+  try {
+    const compiled = spawnSync(
+      "npx",
+      ["tsc", "-p", "tsconfig.server.json", "--noEmit", "false", "--outDir", out, "--rootDir", "."],
+      { encoding: "utf8" },
+    );
+    assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
+    writeFileSync(join(out, "package.json"), JSON.stringify({ type: "module" }));
+    symlinkSync(join(process.cwd(), "node_modules"), join(out, "node_modules"));
+    const script = `
+      const design = await import(${JSON.stringify("file://" + join(out, "api/design.js"))});
+      const rebuild = await import(${JSON.stringify("file://" + join(out, "api/rebuild.js"))});
+      delete process.env.ANTHROPIC_API_KEY;
+      const designed = await design.POST(new Request("http://fieldform.local/api/design", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: "a fold-flat titanium windscreen for a backpacking stove", quantity: 1 }),
+      }));
+      const designBody = await designed.json();
+      const rebuilt = await rebuild.POST(new Request("http://fieldform.local/api/rebuild", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          quantity: 1,
+          recipe: {
+            version: 1,
+            title: "Camp drawer",
+            summary: "A single camp kitchen drawer box.",
+            sourcePrompt: "a single camp kitchen drawer box",
+            process: "print",
+            material: "sls_nylon",
+            color: { name: "Charcoal", hex: "#3A4048" },
+            wallMm: 2,
+            features: ["drawer box"],
+            highlights: ["One box."],
+            howItWorks: "The box slides into a camp kitchen.",
+            durability: "Printed nylon.",
+            exportKind: "STL",
+            parts: [{ id: "box", name: "Drawer box", solids: [{ op: "box", size: [120, 80, 40], at: [0, 0, 20] }] }],
+          },
+        }),
+      }));
+      const rebuildBody = await rebuilt.json();
+      console.log(JSON.stringify({
+        designStatus: designed.status,
+        designCode: designBody.code,
+        rebuildStatus: rebuilt.status,
+        triangles: rebuildBody.mesh?.triangles?.length || 0,
+      }));
+    `;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const result = JSON.parse(run.stdout.trim()) as {
+      designStatus: number;
+      designCode: string;
+      rebuildStatus: number;
+      triangles: number;
+    };
+    assert.equal(result.designStatus, 503);
+    assert.equal(result.designCode, "KEY_MISSING");
+    assert.equal(result.rebuildStatus, 200);
+    assert.ok(result.triangles > 0);
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});

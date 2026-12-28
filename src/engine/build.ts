@@ -1,5 +1,5 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from "manifold-3d";
-import { loadManifold } from "./manifold";
+import { loadManifold } from "./manifold.js";
 import type {
   AdditiveOp,
   Axis,
@@ -12,7 +12,7 @@ import type {
   Triangle,
   Vec2,
   Vec3,
-} from "./types";
+} from "./types.js";
 
 const QUALITY = { minAngle: 12, minEdgeLength: 1.2 };
 

@@ -1,5 +1,9 @@
-import { fulfillQuote, jsonResponse, readJson } from "../server/actions";
+import { fulfillQuote, functionCrash, jsonResponse, readJson } from "../server/actions.js";
 
 export async function POST(request: Request): Promise<Response> {
-  return jsonResponse(fulfillQuote(await readJson(request)));
+  try {
+    return jsonResponse(fulfillQuote(await readJson(request)));
+  } catch (error) {
+    return jsonResponse(functionCrash(error));
+  }
 }

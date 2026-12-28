@@ -1,5 +1,5 @@
-import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId } from "./materials";
-import { textOf } from "../text";
+import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId } from "./materials.js";
+import { textOf } from "../text.js";
 import type {
   AdditiveOp,
   Axis,
@@ -13,7 +13,7 @@ import type {
   RecipePart,
   Vec2,
   Vec3,
-} from "./types";
+} from "./types.js";
 
 const PROCESSES: ProcessId[] = ["print", "cnc", "sheet", "mold", "sew"];
 const AXES: Axis[] = ["x", "y", "z"];

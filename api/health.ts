@@ -1,5 +1,9 @@
-import { healthBody, jsonResponse } from "../server/actions";
+import { functionCrash, healthBody, jsonResponse } from "../server/actions.js";
 
 export function GET(): Response {
-  return jsonResponse(healthBody());
+  try {
+    return jsonResponse(healthBody());
+  } catch (error) {
+    return jsonResponse(functionCrash(error));
+  }
 }
