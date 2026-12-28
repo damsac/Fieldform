@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { textOf } from "./text";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -12,7 +13,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
   state: ErrorBoundaryState = { message: "" };
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    const detail = error instanceof Error && error.message ? error.message : "The studio hit a display error.";
+    const detail = textOf(error instanceof Error ? error.message : error, "The studio hit a display error.");
     return { message: detail };
   }
 
@@ -31,7 +32,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
           </div>
         </header>
         <div className="ff-notice">
-          The page stayed open, but the studio could not display that design. {this.state.message}
+          The page stayed open, but the studio could not display that design. {textOf(this.state.message, "The studio hit a display error.")}
         </div>
         <button className="ff-design-btn" type="button" onClick={() => this.setState({ message: "" })}>
           Back to the studio

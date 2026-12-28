@@ -3,6 +3,7 @@ import Studio from "./Studio";
 import { readDesignResult, type ApiDesign } from "./designGuard";
 import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
 import type { ColorSpec, MaterialId } from "./engine/types";
+import { errorText, textOf } from "./text";
 
 const STARTERS = [
   { label: "Case Insert", prompt: "a drop-in divided tray for a fishing case" },
@@ -26,11 +27,11 @@ function formatDims(dims: { length: number; width: number; height: number }): st
 }
 
 async function readError(response: Response): Promise<string> {
+  const fallback = "The design server returned HTTP " + response.status + " without a design result.";
   try {
-    const payload = (await response.json()) as { error?: string };
-    return payload.error || "Design failed for an unknown reason.";
+    return errorText(await response.json(), fallback);
   } catch {
-    return "The design server returned HTTP " + response.status + " without a design result.";
+    return fallback;
   }
 }
 
@@ -111,7 +112,7 @@ export default function App() {
       }
       applyDesign(started);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not reach the design server.");
+      setNotice(textOf(error instanceof Error ? error.message : error, "Could not reach the design server."));
     } finally {
       setBusy(false);
     }
@@ -177,7 +178,7 @@ export default function App() {
       }
       applyDesign(started);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not apply that change.");
+      setNotice(textOf(error instanceof Error ? error.message : error, "Could not apply that change."));
     } finally {
       setBusy(false);
     }
@@ -190,8 +191,8 @@ export default function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: design.recipe.title, total: design.quote.total }),
     });
-    const payload = (await response.json()) as { message?: string };
-    setOrderMessage(payload.message || "Order confirmed.");
+    const payload = (await response.json()) as { message?: unknown };
+    setOrderMessage(textOf(payload.message, "Order confirmed."));
   };
 
   const downloadFile = () => {
@@ -245,7 +246,7 @@ export default function App() {
             {busy ? "Designing…" : "Design"}
           </button>
         </div>
-        {notice && <div className="ff-notice">{notice}</div>}
+        {textOf(notice) && <div className="ff-notice">{textOf(notice)}</div>}
         <div className="ff-starters">
           {STARTERS.map((starter) => (
             <button
@@ -293,30 +294,35 @@ export default function App() {
             )}
             <div className="ff-desc-card">
               <strong>About this design</strong>
-              <p className="ff-muted" style={{ margin: "8px 0 0" }}>{recipe.summary}</p>
+              <p className="ff-muted" style={{ margin: "8px 0 0" }}>{textOf(recipe.summary)}</p>
               <ul className="ff-desc-list">
-                <li>{recipe.howItWorks}</li>
-                <li>{recipe.durability}</li>
+                <li>{textOf(recipe.howItWorks)}</li>
+                <li>{textOf(recipe.durability)}</li>
                 <li>
                   Weighs about {formatWeight(design.weightGrams)} ({formatDims(design.dimensionsMm)}).
                 </li>
-                {recipe.highlights.slice(0, 3).map((item) => (
-                  <li key={item}>{item}</li>
+                {recipe.highlights.slice(0, 3).map((item, index) => (
+                  <li key={index}>{textOf(item)}</li>
                 ))}
+                {design.manufacturing.checks
+                  .filter((check) => check.status !== "pass")
+                  .map((check) => (
+                    <li key={check.id}>{textOf(check.label)}: {textOf(check.detail)}</li>
+                  ))}
               </ul>
             </div>
           </div>
 
           <aside className="ff-panel">
             <div>
-              <h1>{recipe.title}</h1>
+              <h1>{textOf(recipe.title, "Custom outdoor piece")}</h1>
               <div className="ff-meta">
                 {(MATERIAL_MAP[recipe.material]?.name ?? "Custom material")} · {formatDims(design.dimensionsMm)} · {formatWeight(design.weightGrams)}
               </div>
             </div>
 
             <div>
-              <div className="ff-label">Color · {recipe.color.name}</div>
+              <div className="ff-label">Color · {textOf(recipe.color.name, "Custom")}</div>
               <div className="ff-color-row">
                 {colors.map((color) => (
                   <button
@@ -370,7 +376,7 @@ export default function App() {
                   ${design.quote.unitPrice * design.quote.quantity} + ${design.quote.shipping} shipping
                 </small>
               </div>
-              <div className="ff-muted">Made to order · Ships in {design.quote.leadTime}</div>
+              <div className="ff-muted">Made to order · Ships in {textOf(design.quote.leadTime)}</div>
             </div>
 
             <button className="ff-order-btn" type="button" onClick={() => void placeOrder()}>
@@ -411,7 +417,7 @@ export default function App() {
         <div className="ff-modal-backdrop" onClick={() => setOrderMessage("")}>
           <div className="ff-modal" onClick={(event) => event.stopPropagation()}>
             <h2>Order confirmed</h2>
-            <p>{orderMessage}</p>
+            <p>{textOf(orderMessage)}</p>
             <button className="ff-order-btn" type="button" onClick={() => setOrderMessage("")}>
               Keep designing
             </button>

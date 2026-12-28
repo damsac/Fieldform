@@ -1,4 +1,5 @@
 import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId } from "./materials";
+import { textOf } from "../text";
 import type {
   AdditiveOp,
   Axis,
@@ -28,10 +29,9 @@ function num(value: unknown, fallback: number, min?: number, max?: number): numb
 }
 
 function str(value: unknown, fallback: string, max = 240): string {
-  if (typeof value !== "string") return fallback;
-  const trimmed = value.trim();
-  if (!trimmed) return fallback;
-  return trimmed.slice(0, max);
+  const text = textOf(value, "").trim();
+  if (!text) return fallback;
+  return text.slice(0, max);
 }
 
 function vec2(value: unknown, fallback: Vec2 = [0, 0]): Vec2 {

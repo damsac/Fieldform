@@ -1,5 +1,6 @@
 import { isMaterialId } from "./engine/materials";
-import type { BuiltMesh, ColorSpec, DesignResult, GeometryRecipe } from "./engine/types";
+import type { BuiltMesh, ColorSpec, DesignResult, DfmCheck, GeometryRecipe } from "./engine/types";
+import { textOf } from "./text";
 
 export interface ApiDesign extends Omit<DesignResult, "mesh" | "requestedRecipe"> {
   mesh: BuiltMesh;
@@ -21,18 +22,50 @@ function isVec3(value: unknown): value is [number, number, number] {
 }
 
 function isColor(value: unknown): value is ColorSpec {
-  return isRecord(value) && typeof value.name === "string" && typeof value.hex === "string" && value.hex.length > 0;
+  return isRecord(value) && typeof value.hex === "string" && /^#?[0-9a-fA-F]{3,8}$/.test(value.hex);
+}
+
+function readChecks(value: unknown): DfmCheck[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 12).flatMap((item, index): DfmCheck[] => {
+    if (!item || typeof item !== "object") {
+      const detail = textOf(item, "");
+      return detail ? [{ id: "check-" + index, label: "Note", status: "warn", detail }] : [];
+    }
+    const obj = item as Record<string, unknown>;
+    const detail = textOf(obj.detail ?? obj.message ?? obj, "");
+    if (!detail) return [];
+    const status = obj.status === "pass" || obj.status === "fail" || obj.status === "warn" ? obj.status : "warn";
+    return [{
+      id: textOf(obj.id ?? obj.code, "check-" + index).slice(0, 48),
+      label: (typeof obj.label === "string" && obj.label.trim() ? obj.label.trim() : "Note").slice(0, 80),
+      status,
+      detail: detail.slice(0, 320),
+    }];
+  });
 }
 
 function readRecipe(value: unknown): GeometryRecipe | null {
   if (!isRecord(value)) return null;
-  if (typeof value.title !== "string" || typeof value.summary !== "string") return null;
   if (typeof value.material !== "string" || !isMaterialId(value.material)) return null;
   if (!isColor(value.color)) return null;
-  if (!Array.isArray(value.highlights) || value.highlights.some((item) => typeof item !== "string")) return null;
-  if (typeof value.howItWorks !== "string" || typeof value.durability !== "string") return null;
   if (typeof value.process !== "string") return null;
-  return value as unknown as GeometryRecipe;
+  const recipe = value as unknown as GeometryRecipe;
+  const highlights = Array.isArray(value.highlights)
+    ? value.highlights.map((item) => textOf(item, "")).filter(Boolean).slice(0, 8)
+    : [];
+  return {
+    ...recipe,
+    title: textOf(value.title, "Custom outdoor piece").slice(0, 90),
+    summary: textOf(value.summary, "A custom piece designed from your description.").slice(0, 280),
+    howItWorks: textOf(value.howItWorks, "Made to the shape and features you described.").slice(0, 320),
+    durability: textOf(value.durability, "").slice(0, 240),
+    highlights,
+    color: {
+      name: textOf(value.color.name, "Custom").slice(0, 40),
+      hex: value.color.hex,
+    },
+  };
 }
 
 function readMesh(value: unknown): BuiltMesh | null {
@@ -75,9 +108,11 @@ export function readDesignResult(payload: unknown): DesignRead {
   const manufacturing = isRecord(payload.manufacturing)
     ? {
         ok: payload.manufacturing.ok === true,
-        checks: Array.isArray(payload.manufacturing.checks) ? payload.manufacturing.checks : [],
-        adjustments: Array.isArray(payload.manufacturing.adjustments) ? payload.manufacturing.adjustments.filter((item) => typeof item === "string") : [],
-        closestNote: typeof payload.manufacturing.closestNote === "string" ? payload.manufacturing.closestNote : null,
+        checks: readChecks(payload.manufacturing.checks),
+        adjustments: Array.isArray(payload.manufacturing.adjustments)
+          ? payload.manufacturing.adjustments.map((item) => textOf(item, "")).filter(Boolean).slice(0, 8)
+          : [],
+        closestNote: textOf(payload.manufacturing.closestNote, "") || null,
       }
     : { ok: true, checks: [], adjustments: [], closestNote: null };
 

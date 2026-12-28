@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { BuiltMesh, GeometryRecipe, MaterialId } from "./engine/types";
+import { textOf } from "./text";
 
 interface StudioProps {
   mesh: BuiltMesh | null;
@@ -279,7 +280,7 @@ export default function Studio({ mesh, recipe, selectedPart, onSelectPart }: Stu
           if (moved < 6) pick(event.clientX, event.clientY);
         }}
       />
-      {viewError && <div className="ff-stage-error">{viewError}</div>}
+      {textOf(viewError) && <div className="ff-stage-error">{textOf(viewError)}</div>}
       <div className="ff-stage-hint">{mesh ? "Drag to rotate · Click a part to edit" : "Describe a piece and press Design"}</div>
       <div className="ff-stage-ctrls">
         <button type="button" onClick={() => { stateRef.current.zoom = Math.max(0.7, stateRef.current.zoom - 0.12); }}>-</button>

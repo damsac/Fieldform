@@ -9,6 +9,7 @@ import {
   keyMissingError,
   timeoutError,
 } from "./errors";
+import { textOf } from "../src/text";
 
 const MODEL_ID = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
 const API_BASE = process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";
@@ -133,7 +134,7 @@ function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
     return {
       recipe,
       manufacturable: obj.manufacturable !== false,
-      manufacturingNotes: typeof obj.manufacturingNotes === "string" ? obj.manufacturingNotes : "",
+      manufacturingNotes: textOf(obj.manufacturingNotes, ""),
       closestBuildable: closest,
     };
   } catch (error) {
