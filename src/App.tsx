@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Studio from "./Studio";
 import { readDesignResult, type ApiDesign } from "./designGuard";
 import { designFailureNotice, diagnosticNotice, readDesignPayload, withElapsed } from "./designResponse";
@@ -82,12 +82,16 @@ export default function App() {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [noticeTone, setNoticeTone] = useState<"note" | "error">("note");
+  const [designStep, setDesignStep] = useState(0);
   const [design, setDesign] = useState<ApiDesign | null>(null);
   const [quantity, setQuantity] = useState<1 | 5 | 25>(1);
   const [selectedPart, setSelectedPart] = useState<string | null>(null);
   const [partEdit, setPartEdit] = useState("");
   const [showFiles, setShowFiles] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
+  const [followUp, setFollowUp] = useState("");
+  const [history, setHistory] = useState<{ text: string; design: ApiDesign; quantity: 1 | 5 | 25 }[]>([]);
 
   const recipe = design?.recipe ?? null;
   const selectedName = useMemo(() => {
@@ -95,19 +99,24 @@ export default function App() {
     return design.mesh.parts.find((part) => part.id === selectedPart)?.name ?? selectedPart;
   }, [design, selectedPart]);
 
-  const applyDesign = (payload: unknown) => {
+  const applyDesign = (payload: unknown): boolean => {
     const parsed = readDesignResult(payload);
     if (!parsed.ok) {
+      setNoticeTone("error");
       setNotice(parsed.error);
-      return;
+      return false;
     }
     setDesign(parsed.design);
     setSelectedPart(null);
     setPartEdit("");
+    setFollowUp("");
     setShowFiles(false);
     setOrderMessage("");
-    if (parsed.design.manufacturing.closestNote) setNotice(parsed.design.manufacturing.closestNote);
-    else setNotice("");
+    if (parsed.design.manufacturing.closestNote) {
+      setNoticeTone("note");
+      setNotice(parsed.design.manufacturing.closestNote);
+    } else setNotice("");
+    return true;
   };
 
   const runDesign = async (text = prompt) => {
@@ -116,6 +125,7 @@ export default function App() {
     setPrompt(request);
     setBusy(true);
     setNotice("");
+    setDesignStep(0);
     const startedAt = performance.now();
     try {
       const response = await fetch("/api/design", {
@@ -126,6 +136,7 @@ export default function App() {
       const started = (await readDesignPayload(response)) as { jobId?: string };
       const elapsedMs = performance.now() - startedAt;
       if (!response.ok || isFailurePayload(started)) {
+        setNoticeTone("error");
         setNotice(
           designFailureNotice(
             started,
@@ -137,11 +148,12 @@ export default function App() {
         return;
       }
       if (started.jobId) {
-        applyDesign(await waitForJob(started.jobId));
+        if (applyDesign(await waitForJob(started.jobId))) setHistory([]);
         return;
       }
-      applyDesign(started);
+      if (applyDesign(started)) setHistory([]);
     } catch (error) {
+      setNoticeTone("error");
       setNotice(
         withElapsed(
           textOf(error instanceof Error ? error.message : error, "Could not reach the design server."),
@@ -157,6 +169,7 @@ export default function App() {
     if (busy) return;
     setBusy(true);
     setNotice("");
+    setNoticeTone("note");
     const startedAt = performance.now();
     try {
       const response = await fetch("/api/design", {
@@ -165,8 +178,11 @@ export default function App() {
         body: JSON.stringify({ diagnostic: kind }),
       });
       const payload = await readDesignPayload(response);
+      const failed = !payload || typeof payload !== "object" || (payload as { ok?: unknown }).ok !== true;
+      setNoticeTone(failed ? "error" : "note");
       setNotice(diagnosticNotice(payload, performance.now() - startedAt));
     } catch (error) {
+      setNoticeTone("error");
       setNotice(
         withElapsed(
           textOf(error instanceof Error ? error.message : error, "Could not reach the design server."),
@@ -197,53 +213,108 @@ export default function App() {
       });
       const payload = await readPayload(response);
       if (!response.ok) {
+        setNoticeTone("error");
         setNotice(errorText(payload, "The design server returned HTTP " + response.status + " without a design result."));
         return;
       }
       const parsed = readDesignResult(payload);
       if (!parsed.ok) {
+        setNoticeTone("error");
         setNotice(parsed.error);
         return;
       }
       setDesign(parsed.design);
       setQuantity(qty);
     } catch {
+      setNoticeTone("error");
       setNotice("Could not update that option.");
     } finally {
       setBusy(false);
     }
   };
 
-  const applyPartEdit = async () => {
-    if (!design || !selectedPart || !partEdit.trim() || busy) return;
+  const applyRevision = async (instruction: string, part?: { id: string; name: string }) => {
+    if (!design || !instruction.trim() || busy) return;
+    const previous = design;
+    const previousQuantity = quantity;
     setBusy(true);
+    setNotice("");
+    setDesignStep(0);
+    const startedAt = performance.now();
     try {
       const response = await fetch("/api/revise", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson, application/json" },
         body: JSON.stringify({
           recipe: design.recipe,
-          partId: selectedPart,
-          partName: selectedName,
-          instruction: partEdit.trim(),
+          partId: part?.id,
+          partName: part?.name,
+          instruction: instruction.trim(),
           quantity,
         }),
       });
-      const started = (await readPayload(response)) as { jobId?: string };
+      const started = (await readDesignPayload(response)) as { jobId?: string };
+      const elapsedMs = performance.now() - startedAt;
       if (!response.ok || isFailurePayload(started)) {
-        setNotice(errorText(started, "The design server returned HTTP " + response.status + " without a design result."));
+        setNoticeTone("error");
+        setNotice(
+          designFailureNotice(
+            started,
+            "The design server returned HTTP " + response.status + " without a design result.",
+            errorText,
+            elapsedMs,
+          ),
+        );
         return;
       }
-      if (started.jobId) {
-        applyDesign(await waitForJob(started.jobId));
-        return;
-      }
-      applyDesign(started);
+      const revised = started.jobId ? await waitForJob(started.jobId) : started;
+      if (!applyDesign(revised)) return;
+      setHistory((items) => [...items, { text: instruction.trim(), design: previous, quantity: previousQuantity }].slice(-8));
     } catch (error) {
-      setNotice(textOf(error instanceof Error ? error.message : error, "Could not apply that change."));
+      setNoticeTone("error");
+      setNotice(
+        withElapsed(
+          textOf(error instanceof Error ? error.message : error, "Could not apply that change."),
+          performance.now() - startedAt,
+        ),
+      );
     } finally {
       setBusy(false);
     }
+  };
+
+  const applyPartEdit = async () => {
+    if (!selectedPart) return;
+    await applyRevision(partEdit, { id: selectedPart, name: selectedName });
+  };
+
+  const applyFollowUp = async () => {
+    await applyRevision(followUp);
+  };
+
+  const undoRevision = () => {
+    const previous = history[history.length - 1];
+    if (!previous || busy) return;
+    setHistory((items) => items.slice(0, -1));
+    setDesign(previous.design);
+    setQuantity(previous.quantity);
+    setSelectedPart(null);
+    setPartEdit("");
+    setFollowUp("");
+    setNotice("");
+  };
+
+  const startNewDesign = () => {
+    if (busy) return;
+    setDesign(null);
+    setHistory([]);
+    setFollowUp("");
+    setSelectedPart(null);
+    setPartEdit("");
+    setShowFiles(false);
+    setOrderMessage("");
+    setNotice("");
+    setPrompt("");
   };
 
   const placeOrder = async () => {
@@ -270,6 +341,26 @@ export default function App() {
 
   const materials = recipe ? materialsForRecipe(recipe) : [];
   const colors = recipe ? colorsForMaterial(recipe.material) : [];
+  const aboutBullets = recipe && design
+    ? [
+        textOf(recipe.howItWorks),
+        textOf(recipe.durability),
+        "Weighs about " + formatWeight(design.weightGrams) + " and measures " + formatDims(design.dimensionsMm) + ".",
+        ...recipe.highlights.map((item) => textOf(item)),
+        ...recipe.features.map((item) => textOf(item)),
+      ].filter(Boolean).slice(0, 5)
+    : [];
+
+  useEffect(() => {
+    if (!busy) return;
+    setDesignStep(0);
+    const first = window.setTimeout(() => setDesignStep(1), 8000);
+    const second = window.setTimeout(() => setDesignStep(2), 22000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearTimeout(second);
+    };
+  }, [busy]);
 
   return (
     <div className="ff-shell">
@@ -298,7 +389,11 @@ export default function App() {
             {busy ? "Designing…" : "Design"}
           </button>
         </div>
-        {textOf(notice) && <div className="ff-notice">{textOf(notice)}</div>}
+        {textOf(notice) && (
+          <div className={noticeTone === "error" ? "ff-notice" : "ff-note"} role={noticeTone === "error" ? "alert" : "status"}>
+            {textOf(notice)}
+          </div>
+        )}
         <div className="ff-starters">
           {STARTERS.map((starter) => (
             <button
@@ -330,15 +425,51 @@ export default function App() {
       </section>
 
       {!design && (
-        <div className="ff-empty">
-          Type what you want made. Fieldform designs that piece, shows it as a studio shot, and lets you order it. Starting points above only fill the prompt; they are not a catalog.
+        <div className="ff-stage-col" style={{ marginTop: 24 }}>
+          <Studio mesh={null} recipe={null} selectedPart={null} onSelectPart={() => undefined} designing={busy} designStep={designStep} />
         </div>
       )}
 
       {design && recipe && (
         <main className="ff-studio">
           <div className="ff-stage-col">
-            <Studio mesh={design.mesh} recipe={recipe} selectedPart={selectedPart} onSelectPart={setSelectedPart} />
+            <Studio mesh={design.mesh} recipe={recipe} selectedPart={selectedPart} onSelectPart={setSelectedPart} designing={busy} designStep={designStep} />
+            <div className="ff-follow-bar">
+              <div className="ff-follow-head">
+                <strong>Change this design</strong>
+                <div className="ff-follow-actions">
+                  <button className="ff-link" type="button" onClick={undoRevision} disabled={busy || history.length === 0}>
+                    Undo
+                  </button>
+                  <button className="ff-link" type="button" onClick={startNewDesign} disabled={busy}>
+                    New design
+                  </button>
+                </div>
+              </div>
+              <div className="ff-part-input-row">
+                <input
+                  value={followUp}
+                  onChange={(event) => setFollowUp(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void applyFollowUp();
+                    }
+                  }}
+                  placeholder='Change this design, like "make it twice as long" or "make it foldable"'
+                />
+                <button className="ff-apply-btn" type="button" onClick={() => void applyFollowUp()} disabled={busy || !followUp.trim()}>
+                  Revise
+                </button>
+              </div>
+              {history.length > 0 && (
+                <ol className="ff-history">
+                  {history.map((item, index) => (
+                    <li key={index}>{item.text}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
             {selectedPart && (
               <div className="ff-part-bar">
                 <strong>Selected part: {selectedName}</strong>
@@ -364,19 +495,9 @@ export default function App() {
               <strong>About this design</strong>
               <p className="ff-muted" style={{ margin: "8px 0 0" }}>{textOf(recipe.summary)}</p>
               <ul className="ff-desc-list">
-                <li>{textOf(recipe.howItWorks)}</li>
-                <li>{textOf(recipe.durability)}</li>
-                <li>
-                  Weighs about {formatWeight(design.weightGrams)} ({formatDims(design.dimensionsMm)}).
-                </li>
-                {recipe.highlights.slice(0, 3).map((item, index) => (
-                  <li key={index}>{textOf(item)}</li>
+                {aboutBullets.map((item, index) => (
+                  <li key={index}>{item}</li>
                 ))}
-                {design.manufacturing.checks
-                  .filter((check) => check.status !== "pass")
-                  .map((check) => (
-                    <li key={check.id}>{textOf(check.label)}: {textOf(check.detail)}</li>
-                  ))}
               </ul>
             </div>
           </div>
@@ -415,6 +536,7 @@ export default function App() {
                     className={"ff-chip" + (recipe.material === material.id ? " active" : "")}
                     onClick={() => void rebuild({ material: material.id, color: material.colors[0] })}
                   >
+                    <span className="ff-mat-dot" style={{ background: material.colors[0]?.hex ?? "#888888" }} />
                     {material.name}
                   </button>
                 ))}
@@ -441,7 +563,7 @@ export default function App() {
               <div className="ff-price">
                 ${design.quote.total}
                 <small>
-                  ${design.quote.unitPrice * design.quote.quantity} + ${design.quote.shipping} shipping
+                  ${design.quote.unitPrice * design.quote.quantity} for the piece{design.quote.quantity === 1 ? "" : "s"} + ${design.quote.shipping} shipping
                 </small>
               </div>
               <div className="ff-muted">Made to order · Ships in {textOf(design.quote.leadTime)}</div>

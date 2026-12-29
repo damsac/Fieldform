@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { POST as design } from "../api/design";
 import { POST as rebuild } from "../api/rebuild";
+import { POST as revise } from "../api/revise";
 import { readDesignPayload } from "../src/designResponse";
 
 test("published design function returns the missing-key JSON", async () => {
@@ -20,6 +21,46 @@ test("published design function returns the missing-key JSON", async () => {
     assert.match(response.headers.get("content-type") || "", /ndjson/);
     assert.equal(payload.code, "KEY_MISSING");
     assert.match(payload.error || "", /not configured/);
+  } finally {
+    if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = previous;
+  }
+});
+
+test("published revise function streams the missing-key JSON", async () => {
+  const previous = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  try {
+    const response = await revise(
+      new Request("http://fieldform.local/api/revise", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          instruction: "make it twice as long and add a second drawer",
+          quantity: 1,
+          recipe: {
+            version: 1,
+            title: "Camp drawer",
+            summary: "A single camp kitchen drawer box.",
+            sourcePrompt: "a single camp kitchen drawer box",
+            process: "print",
+            material: "sls_nylon",
+            color: { name: "Charcoal", hex: "#3A4048" },
+            wallMm: 2,
+            features: ["drawer box"],
+            highlights: ["One box."],
+            howItWorks: "The box slides into a camp kitchen.",
+            durability: "Printed nylon.",
+            exportKind: "STL",
+            parts: [{ id: "box", name: "Drawer box", solids: [{ op: "box", size: [120, 80, 40], at: [0, 0, 20] }] }],
+          },
+        }),
+      }),
+    );
+    const payload = (await readDesignPayload(response)) as { error?: string; code?: string };
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") || "", /ndjson/);
+    assert.equal(payload.code, "KEY_MISSING");
   } finally {
     if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = previous;

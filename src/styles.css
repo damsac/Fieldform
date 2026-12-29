@@ -1,7 +1,7 @@
 :root {
-  color: #1c1f24;
-  background: #f6f5f2;
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #181b21;
+  background: #f5f3ee;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -14,7 +14,7 @@ button { cursor: pointer; }
 .ff-shell {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 24px 20px 56px;
+  padding: 28px 20px 64px;
 }
 
 .ff-topbar {
@@ -22,7 +22,7 @@ button { cursor: pointer; }
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 24px;
+  margin-bottom: 28px;
 }
 
 .ff-brand {
@@ -33,11 +33,14 @@ button { cursor: pointer; }
 }
 
 .ff-brand strong {
-  font-size: 19px;
-  letter-spacing: -0.02em;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: #181b21;
 }
 
-.ff-brand span, .ff-muted { color: #6b7280; font-size: 13px; }
+.ff-brand span,
+.ff-muted { color: #64748b; font-size: 13px; }
 
 .ff-prompt-bar {
   display: flex;
@@ -46,7 +49,7 @@ button { cursor: pointer; }
   padding: 6px 6px 6px 16px;
   border-radius: 14px;
   background: #fff;
-  border: 1px solid #e4e1da;
+  border: 1px solid #e2e6ee;
 }
 
 .ff-prompt-input {
@@ -55,30 +58,41 @@ button { cursor: pointer; }
   border: none;
   outline: none;
   background: transparent;
+  color: #181b21;
   font-size: 15px;
   line-height: 1.4;
   padding: 8px 0;
 }
 
-.ff-design-btn, .ff-order-btn, .ff-apply-btn {
+.ff-prompt-input::placeholder { color: #64748b; }
+
+.ff-design-btn,
+.ff-order-btn,
+.ff-apply-btn {
   border: none;
-  background: #171717;
+  background: #181b21;
   color: #fff;
   font-weight: 600;
 }
 
 .ff-design-btn {
-  padding: 9px 18px;
+  padding: 10px 18px;
   border-radius: 10px;
   font-size: 13.5px;
 }
 
-.ff-starters, .ff-diag {
+.ff-design-btn:disabled,
+.ff-apply-btn:disabled { opacity: 0.55; cursor: default; }
+
+.ff-starters,
+.ff-diag {
   display: flex;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 8px;
   margin-top: 12px;
   overflow-x: auto;
   padding-bottom: 4px;
+  scrollbar-width: thin;
 }
 
 .ff-diag { margin-top: 8px; }
@@ -86,29 +100,50 @@ button { cursor: pointer; }
 .ff-chip {
   padding: 6px 13px;
   border-radius: 999px;
-  border: 1px solid #ddd8ce;
-  background: transparent;
-  color: #5b616b;
+  border: 1px solid #e2e6ee;
+  background: #fff;
+  color: #334155;
   font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
 }
 
 .ff-chip.active {
-  border-color: #171717;
-  background: #171717;
+  border-color: #181b21;
+  background: #181b21;
   color: #fff;
 }
 
-.ff-notice, .ff-empty, .ff-adjust-note {
+.ff-mat-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  margin-right: 7px;
+  vertical-align: middle;
+  box-shadow: inset 0 0 0 1px rgba(24, 27, 33, 0.12);
+}
+
+.ff-notice,
+.ff-note,
+.ff-empty-copy {
   margin-top: 12px;
   padding: 12px 14px;
   border-radius: 12px;
-  background: #fff;
-  border: 1px solid #e4e1da;
-  color: #4b5563;
   font-size: 13.5px;
   line-height: 1.5;
+}
+
+.ff-note {
+  background: #f7f6f2;
+  border: 1px solid #e2e6ee;
+  color: #334155;
+}
+
+.ff-notice {
+  background: #fff7f4;
+  border: 1px solid #e7cfc6;
+  color: #7a3b2e;
 }
 
 .ff-studio {
@@ -126,8 +161,9 @@ button { cursor: pointer; }
   height: 490px;
   border-radius: 20px;
   overflow: hidden;
-  border: 1px solid #e6e2da;
-  background: #eef1f5;
+  border: 1px solid #e2e6ee;
+  background:
+    radial-gradient(120% 80% at 50% 18%, #fbfaf7 0%, #f3f1eb 42%, #e7e4dc 100%);
   touch-action: none;
 }
 
@@ -140,8 +176,8 @@ button { cursor: pointer; }
   padding: 12px 14px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.94);
-  border: 1px solid #e4e1da;
-  color: #4b5563;
+  border: 1px solid #e7cfc6;
+  color: #7a3b2e;
   font-size: 13.5px;
   line-height: 1.5;
 }
@@ -150,8 +186,8 @@ button { cursor: pointer; }
   position: absolute;
   left: 16px;
   bottom: 14px;
-  font-size: 11.5px;
-  color: #8b919a;
+  font-size: 12px;
+  color: #64748b;
   pointer-events: none;
 }
 
@@ -166,18 +202,107 @@ button { cursor: pointer; }
 .ff-stage-ctrls button {
   padding: 5px 10px;
   border-radius: 999px;
-  border: 1px solid rgba(15, 23, 42, 0.1);
-  background: rgba(255, 255, 255, 0.82);
-  color: #5b616b;
+  border: 1px solid #e2e6ee;
+  background: rgba(255, 255, 255, 0.86);
+  color: #334155;
   font-size: 11.5px;
 }
 
-.ff-part-bar, .ff-desc-card {
+.ff-empty-stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 28px;
+  pointer-events: none;
+}
+
+.ff-empty-stage p {
+  margin: 0;
+  max-width: 360px;
+  color: #334155;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.ff-empty-stage span {
+  display: block;
+  margin-top: 8px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.ff-progress {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, rgba(245, 243, 238, 0.18), rgba(245, 243, 238, 0.55));
+  pointer-events: none;
+}
+
+.ff-progress-card {
+  width: min(320px, calc(100% - 40px));
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e2e6ee;
+}
+
+.ff-progress-card strong {
+  display: block;
+  font-size: 14px;
+  color: #181b21;
+}
+
+.ff-progress-card ol {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.ff-progress-card li.current { color: #181b21; font-weight: 600; }
+.ff-progress-card li.done { color: #4e5d46; }
+
+.ff-follow-bar,
+.ff-part-bar {
   padding: 14px 16px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid #e2e6ee;
+}
+
+.ff-desc-card {
+  padding: 16px 18px;
   border-radius: 16px;
   background: #fff;
-  border: 1px solid #e4e1da;
+  border: 1px solid #e2e6ee;
 }
+
+.ff-desc-card strong { font-size: 14px; color: #181b21; }
+
+.ff-follow-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ff-follow-actions { display: flex; gap: 12px; }
+
+.ff-history {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: #64748b;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ff-link:disabled { opacity: 0.45; cursor: default; }
 
 .ff-part-input-row { display: flex; gap: 8px; margin-top: 8px; }
 .ff-part-input-row input {
@@ -185,41 +310,57 @@ button { cursor: pointer; }
   min-width: 0;
   padding: 8px 11px;
   border-radius: 10px;
-  border: 1px solid #e4e1da;
+  border: 1px solid #e2e6ee;
+  color: #181b21;
 }
 
 .ff-apply-btn { padding: 8px 14px; border-radius: 10px; }
 
 .ff-panel { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
-.ff-panel h1 { margin: 0; font-size: 28px; line-height: 1.15; letter-spacing: -0.03em; }
-.ff-meta { color: #6b7280; font-size: 13.5px; }
+.ff-panel h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: #181b21;
+}
+.ff-meta { color: #64748b; font-size: 13.5px; margin-top: 6px; }
 
-.ff-label { font-size: 12px; color: #6b7280; margin-bottom: 8px; }
-.ff-color-row, .ff-mat-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ff-label { font-size: 12px; color: #64748b; margin-bottom: 8px; }
+.ff-color-row,
+.ff-mat-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
 .ff-swatch {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border-radius: 999px;
   border: 2px solid #fff;
-  box-shadow: 0 0 0 1px #d6d1c7;
+  box-shadow: 0 0 0 1px #e2e6ee;
   padding: 0;
 }
 
-.ff-swatch.active { box-shadow: 0 0 0 2px #171717; }
+.ff-swatch.active { box-shadow: 0 0 0 2px #181b21; }
 
 .ff-qty-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .ff-qty-row button {
-  padding: 8px 6px;
+  padding: 9px 6px;
   border-radius: 10px;
-  border: 1px solid #e4e1da;
+  border: 1px solid #e2e6ee;
   background: #fff;
+  color: #334155;
   font-size: 12.5px;
 }
-.ff-qty-row button.active { border-color: #171717; font-weight: 600; }
+.ff-qty-row button.active { border-color: #181b21; color: #181b21; font-weight: 600; }
 
-.ff-price { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; }
-.ff-price small { font-size: 13px; color: #6b7280; font-weight: 500; margin-left: 8px; }
+.ff-price { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; color: #181b21; }
+.ff-price small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: #64748b;
+  font-weight: 500;
+}
 
 .ff-order-btn {
   width: 100%;
@@ -230,7 +371,7 @@ button { cursor: pointer; }
 
 .ff-secondary-row {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   flex-wrap: wrap;
 }
@@ -238,34 +379,36 @@ button { cursor: pointer; }
 .ff-link {
   border: none;
   background: transparent;
-  color: #5b616b;
+  color: #64748b;
   text-decoration: underline;
   text-underline-offset: 4px;
   padding: 0;
   font-size: 13px;
 }
 
-.ff-desc-list { margin: 8px 0 0; padding-left: 18px; color: #374151; font-size: 13px; line-height: 1.55; }
+.ff-desc-list { margin: 10px 0 0; padding-left: 18px; color: #334155; font-size: 13.5px; line-height: 1.55; }
 .ff-file-card {
-  margin-top: 10px;
+  margin-top: 4px;
   padding: 12px;
   border-radius: 12px;
-  background: #faf9f6;
-  border: 1px solid #ece7de;
+  background: #f7f6f2;
+  border: 1px solid #e2e6ee;
+  color: #334155;
   font-size: 13px;
 }
 .ff-file-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .ff-file-actions button {
   padding: 7px 10px;
   border-radius: 8px;
-  border: 1px solid #e4e1da;
+  border: 1px solid #e2e6ee;
   background: #fff;
+  color: #334155;
 }
 
 .ff-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(20, 22, 26, 0.35);
+  background: rgba(24, 27, 33, 0.32);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -275,9 +418,10 @@ button { cursor: pointer; }
   background: #fff;
   border-radius: 18px;
   padding: 22px;
+  border: 1px solid #e2e6ee;
 }
-.ff-modal h2 { margin: 0 0 8px; }
-.ff-modal p { color: #4b5563; line-height: 1.5; }
+.ff-modal h2 { margin: 0 0 8px; letter-spacing: -0.02em; }
+.ff-modal p { color: #334155; line-height: 1.5; }
 
 @media (max-width: 900px) {
   .ff-studio { grid-template-columns: 1fr; }
@@ -287,4 +431,5 @@ button { cursor: pointer; }
   .ff-shell { padding: 16px 14px 36px; }
   .ff-stage { height: 310px; }
   .ff-panel h1 { font-size: 24px; }
+  .ff-prompt-bar { padding-left: 12px; }
 }

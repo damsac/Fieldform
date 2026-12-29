@@ -24,7 +24,7 @@ Then open [http://127.0.0.1:8787](http://127.0.0.1:8787).
 
 ## Model key
 
-Design and part edits call Claude through Anthropic's Messages API only when someone presses **Design** or **Apply**. The key stays on the server.
+Design, whole-design follow-ups, and part edits call Claude through Anthropic's Messages API only when someone presses **Design**, **Revise**, or **Apply**. The key stays on the server.
 
 Set this environment variable:
 
@@ -41,6 +41,7 @@ If `ANTHROPIC_API_KEY` is missing, Fieldform does **not** fall back to presets. 
 ## What you can do
 
 - Describe a custom piece and press Design
+- After a design exists, use Change this design to revise the whole piece, undo a follow-up, or start a New design
 - Rotate the studio shot and click a part to change it
 - Change color, material, and quantity
 - Read a short shopping description, weight, size, and price

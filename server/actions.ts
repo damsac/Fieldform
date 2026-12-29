@@ -206,17 +206,31 @@ export async function beginReviseJob(
   }
   const jobId = newJobId();
   rememberJob(jobId, { status: "pending", createdAt: Date.now() });
+  const clock = createDesignClock();
   void (async () => {
     const current = validateRecipe(record.recipe, cleanPrompt(recordOf(record.recipe).sourcePrompt) || "custom piece");
-    const envelope = await reviseDesign(
-      current,
-      instruction,
-      typeof record.partId === "string" ? record.partId : undefined,
-      typeof record.partName === "string" ? record.partName : undefined,
-    );
+    const claudeStarted = Date.now();
+    let envelope;
     try {
-      return publicDesign(await realizeRecipe(envelope.recipe, quantityOf(record.quantity), true));
+      envelope = await reviseDesign(
+        current,
+        instruction,
+        typeof record.partId === "string" ? record.partId : undefined,
+        typeof record.partName === "string" ? record.partName : undefined,
+        clock,
+      );
     } catch (error) {
+      clock.claudeMs += Date.now() - claudeStarted;
+      attachTiming(error, clock);
+    }
+    clock.claudeMs += Date.now() - claudeStarted;
+    const geometryStarted = Date.now();
+    try {
+      const result = publicDesign(await realizeRecipe(envelope.recipe, quantityOf(record.quantity), true));
+      clock.geometryMs += Date.now() - geometryStarted;
+      return { ...result, timing: clock.snapshot() };
+    } catch (error) {
+      clock.geometryMs += Date.now() - geometryStarted;
       console.error(error instanceof Error ? error.message : "Geometry build failed.");
       throw geometryBuildFailedError();
     }
@@ -263,31 +277,43 @@ export async function fulfillDesign(body: unknown, caller = "published"): Promis
 }
 
 export async function fulfillRevise(body: unknown, caller = "published"): Promise<ActionResult> {
+  const clock = createDesignClock();
   const record = recordOf(body);
   const jobId = typeof record.jobId === "string" ? record.jobId.trim() : "";
-  if (jobId) return readJob(jobId);
+  if (jobId) return withTiming(readJob(jobId), clock.snapshot());
   if (!modelConfigured()) {
     const missing = keyMissingError();
-    return { status: missing.status, body: { error: missing.message, code: missing.code } };
+    return { status: missing.status, body: { error: missing.message, code: missing.code, timing: clock.snapshot() } };
   }
   const instruction = cleanPrompt(record.instruction);
-  if (!instruction) return { status: 400, body: { error: "Describe the change you want." } };
+  if (!instruction) return { status: 400, body: { error: "Describe the change you want.", timing: clock.snapshot() } };
   if (!allowDesign(caller)) {
-    return { status: 429, body: { error: "Too many design requests. Wait a few minutes and try again." } };
+    return { status: 429, body: { error: "Too many design requests. Wait a few minutes and try again.", timing: clock.snapshot() } };
   }
   try {
     const current = validateRecipe(record.recipe, cleanPrompt(recordOf(record.recipe).sourcePrompt) || "custom piece");
-    const envelope = await reviseDesign(
-      current,
-      instruction,
-      typeof record.partId === "string" ? record.partId : undefined,
-      typeof record.partName === "string" ? record.partName : undefined,
-    );
+    const claudeStarted = Date.now();
+    let envelope;
+    try {
+      envelope = await reviseDesign(
+        current,
+        instruction,
+        typeof record.partId === "string" ? record.partId : undefined,
+        typeof record.partName === "string" ? record.partName : undefined,
+        clock,
+      );
+    } catch (error) {
+      clock.claudeMs += Date.now() - claudeStarted;
+      throw error;
+    }
+    clock.claudeMs += Date.now() - claudeStarted;
+    const geometryStarted = Date.now();
     const result = publicDesign(await realizeRecipe(envelope.recipe, quantityOf(record.quantity), true));
-    return { status: 200, body: result };
+    clock.geometryMs += Date.now() - geometryStarted;
+    return { status: 200, body: { ...result, timing: clock.snapshot() } };
   } catch (error) {
     if (error instanceof Error && !(error instanceof DesignError)) console.error(error.message);
-    return publicDesignError(error);
+    return publicDesignError(error, clock.snapshot());
   }
 }
 

@@ -286,16 +286,21 @@ export async function reviseDesign(
   instruction: string,
   partId?: string,
   partName?: string,
+  clock?: DesignClock,
 ): Promise<ModelEnvelope> {
   const user = [
     "Current recipe:",
     JSON.stringify(recipe),
     "",
-    partId ? "Selected part id: " + partId + (partName ? " (" + partName + ")" : "") : "No part selected; apply the change to the whole design.",
+    partId
+      ? "Selected part id: " + partId + (partName ? " (" + partName + ")" : "")
+      : "No part selected. Apply this change to the whole design. The customer may ask for a large change, such as a new size, an added feature, or a version made for a different vehicle or use. Keep the same design identity unless the request clearly asks for a different piece.",
     "Customer change: " + instruction,
-    "Modify the selected part unless the change clearly applies to the whole piece. Keep the same design identity.",
+    partId
+      ? "Modify the selected part unless the change clearly applies to the whole piece."
+      : "Return a revised recipe for the whole piece.",
   ].join("\n");
-  const text = await complete(EDIT_SYSTEM_PROMPT + "\n\n" + DESIGN_SYSTEM_PROMPT, user);
+  const text = await complete(EDIT_SYSTEM_PROMPT + "\n\n" + DESIGN_SYSTEM_PROMPT, user, clock);
   return parseEnvelope(extractJson(text), recipe.sourcePrompt);
 }
 

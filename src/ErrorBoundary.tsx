@@ -31,7 +31,7 @@ export default class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBo
             <span>Custom outdoor gear, made to order</span>
           </div>
         </header>
-        <div className="ff-notice">
+        <div className="ff-notice" role="alert">
           The page stayed open, but the studio could not display that design. {textOf(this.state.message, "The studio hit a display error.")}
         </div>
         <button className="ff-design-btn" type="button" onClick={() => this.setState({ message: "" })}>
