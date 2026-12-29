@@ -19,6 +19,7 @@ interface StudioProps {
   onSelectPart: (partId: string | null) => void;
   designing?: boolean;
   designStep?: number;
+  designProgress?: string;
 }
 
 const DESIGN_STEPS = ["Reading your idea", "Shaping parts", "Checking it can be built"];
@@ -49,7 +50,7 @@ function makeSweep(): THREE.Group {
   return group;
 }
 
-export default function Studio({ mesh, recipe, selectedPart, onSelectPart, designing = false, designStep = 0 }: StudioProps) {
+export default function Studio({ mesh, recipe, selectedPart, onSelectPart, designing = false, designStep = 0, designProgress = "" }: StudioProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [viewError, setViewError] = useState("");
@@ -359,6 +360,7 @@ export default function Studio({ mesh, recipe, selectedPart, onSelectPart, desig
         <div className="ff-progress">
           <div className="ff-progress-card">
             <strong>Designing your piece</strong>
+            {textOf(designProgress) && <p className="ff-progress-note">{textOf(designProgress)}</p>}
             <ol>
               {DESIGN_STEPS.map((step, index) => (
                 <li key={step} className={index < designStep ? "done" : index === designStep ? "current" : ""}>

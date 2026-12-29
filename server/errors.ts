@@ -96,7 +96,7 @@ export function responseTooLargeError(bytes: number, limit: number): DesignError
 }
 
 export const DESIGN_TIMEOUT_MESSAGE =
-  "The design took too long. Try again, or describe a simpler version of the same piece.";
+  "The design took too long. Press Design again, or describe a simpler version of the same piece.";
 
 export function timeoutError(message = DESIGN_TIMEOUT_MESSAGE): DesignError {
   return new DesignError("TIMEOUT", message, 504);

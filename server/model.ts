@@ -12,7 +12,15 @@ import {
   timeoutError,
 } from "./errors.js";
 import { textOf } from "../src/text.js";
-import { DESIGN_DEADLINE_MS, DESIGN_EFFORT, DESIGN_MAX_TOKENS, minClaudeRetryMs, type DesignClock } from "./budget.js";
+import {
+  DESIGN_DEADLINE_MS,
+  DESIGN_EFFORT,
+  DESIGN_MAX_TOKENS,
+  DESIGN_REPAIR_MAX_TOKENS,
+  minClaudeRetryMs,
+  type DesignClock,
+} from "./budget.js";
+import { draftedPartCount, progressEvent, type ProgressFn } from "./progress.js";
 
 const API_VERSION = process.env.ANTHROPIC_VERSION || "2023-06-01";
 
@@ -70,7 +78,13 @@ function isAbort(error: unknown): boolean {
   return error instanceof Error && (error.name === "AbortError" || /aborted/i.test(error.message));
 }
 
-async function readClaudeText(response: Response): Promise<string> {
+function reportDraft(text: string, onProgress?: ProgressFn): void {
+  if (!onProgress) return;
+  const parts = draftedPartCount(text);
+  onProgress(progressEvent(parts > 0 ? "Shaping parts" : "Reading your idea", parts));
+}
+
+async function readClaudeText(response: Response, onProgress?: ProgressFn): Promise<string> {
   const contentType = response.headers.get("content-type") || "";
   if (!/event-stream/i.test(contentType)) {
     let payload: { content?: unknown };
@@ -79,13 +93,16 @@ async function readClaudeText(response: Response): Promise<string> {
     } catch {
       throw claudeResponseInvalidError();
     }
-    return textFromContent(payload.content);
+    const text = textFromContent(payload.content);
+    reportDraft(text, onProgress);
+    return text;
   }
   if (!response.body) throw claudeResponseInvalidError();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let text = "";
+  let lastParts = -1;
   while (true) {
     const chunk = await reader.read();
     if (chunk.done) break;
@@ -106,6 +123,11 @@ async function readClaudeText(response: Response): Promise<string> {
       if (event.type === "error") throw claudeRejectedError(response.status || 502);
       if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && event.delta.text) {
         text += event.delta.text;
+        const parts = draftedPartCount(text);
+        if (parts !== lastParts) {
+          lastParts = parts;
+          reportDraft(text, onProgress);
+        }
       }
     }
   }
@@ -119,6 +141,7 @@ async function requestModel(
   clock: DesignClock | undefined,
   maxTokens: number,
   stream: boolean,
+  onProgress?: ProgressFn,
 ): Promise<string> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw keyMissingError();
@@ -158,7 +181,7 @@ async function requestModel(
       (error as DesignError & { retryable?: boolean }).retryable = response.status === 400;
       throw error;
     }
-    const content = await readClaudeText(response);
+    const content = await readClaudeText(response, onProgress);
     if (!content) throw claudeResponseInvalidError();
     return content;
   } catch (error) {
@@ -170,9 +193,15 @@ async function requestModel(
   }
 }
 
-async function complete(system: string, user: string, clock?: DesignClock): Promise<string> {
+async function complete(
+  system: string,
+  user: string,
+  clock?: DesignClock,
+  onProgress?: ProgressFn,
+  maxTokens = DESIGN_MAX_TOKENS,
+): Promise<string> {
   try {
-    return await requestModel(system, user, true, clock, DESIGN_MAX_TOKENS, true);
+    return await requestModel(system, user, true, clock, maxTokens, true, onProgress);
   } catch (error) {
     if (!(error instanceof DesignError) || error.code !== "CLAUDE_REJECTED" || error.httpStatus !== 400) throw error;
     if (clock && clock.remaining() < minClaudeRetryMs()) {
@@ -187,10 +216,31 @@ async function complete(system: string, user: string, clock?: DesignClock): Prom
       user,
       false,
       clock,
-      DESIGN_MAX_TOKENS,
+      maxTokens,
       true,
+      onProgress,
     );
   }
+}
+
+async function repairEnvelope(
+  previous: string,
+  sourcePrompt: string,
+  clock?: DesignClock,
+  onProgress?: ProgressFn,
+): Promise<ModelEnvelope> {
+  onProgress?.(progressEvent("Repairing the recipe", draftedPartCount(previous)));
+  const repaired = await complete(
+    "You repair Fieldform geometry recipes. Return only one valid JSON object. Do not wrap it in markdown. Keep the same design. Do not substitute a preset product.",
+    "The previous reply was not a usable design recipe. Repair it into valid JSON for this request:\n" +
+      sourcePrompt +
+      "\n\nPrevious reply:\n" +
+      previous.slice(0, 24_000),
+    clock,
+    onProgress,
+    DESIGN_REPAIR_MAX_TOKENS,
+  );
+  return parseEnvelope(extractJson(repaired), sourcePrompt);
 }
 
 function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
@@ -255,13 +305,15 @@ export async function pingClaude(clock?: DesignClock): Promise<{ httpStatus: num
   }
 }
 
-export async function designFromPrompt(prompt: string, clock?: DesignClock): Promise<ModelEnvelope> {
+export async function designFromPrompt(prompt: string, clock?: DesignClock, onProgress?: ProgressFn): Promise<ModelEnvelope> {
   const user =
     "Customer request:\n" +
     prompt +
     "\n\nInvent a new geometry recipe for this exact request. Do not substitute a preset product.";
+  onProgress?.(progressEvent("Reading your idea", 0));
+  let text = "";
   try {
-    const text = await complete(DESIGN_SYSTEM_PROMPT, user, clock);
+    text = await complete(DESIGN_SYSTEM_PROMPT, user, clock, onProgress);
     return parseEnvelope(extractJson(text), prompt);
   } catch (error) {
     if (error instanceof DesignError && (error.code === "KEY_MISSING" || error.code === "TIMEOUT" || error.code === "CLAUDE_REJECTED")) {
@@ -269,15 +321,10 @@ export async function designFromPrompt(prompt: string, clock?: DesignClock): Pro
     }
     if (clock && clock.remaining() < minClaudeRetryMs()) {
       throw claudeResponseInvalidError(
-        "Claude's reply was not a usable design, and there was not enough time left to ask again.",
+        "Claude's reply was not a usable design, and there was not enough time left to repair it.",
       );
     }
-    const retry = await complete(
-      DESIGN_SYSTEM_PROMPT,
-      user + "\n\nYour previous reply was invalid. Return valid JSON only.",
-      clock,
-    );
-    return parseEnvelope(extractJson(retry), prompt);
+    return repairEnvelope(text || (error instanceof Error ? error.message : "invalid reply"), prompt, clock, onProgress);
   }
 }
 
@@ -287,7 +334,9 @@ export async function reviseDesign(
   partId?: string,
   partName?: string,
   clock?: DesignClock,
+  onProgress?: ProgressFn,
 ): Promise<ModelEnvelope> {
+  onProgress?.(progressEvent("Reading your idea", 0));
   const user = [
     "Current recipe:",
     JSON.stringify(recipe),
@@ -300,8 +349,21 @@ export async function reviseDesign(
       ? "Modify the selected part unless the change clearly applies to the whole piece."
       : "Return a revised recipe for the whole piece.",
   ].join("\n");
-  const text = await complete(EDIT_SYSTEM_PROMPT + "\n\n" + DESIGN_SYSTEM_PROMPT, user, clock);
-  return parseEnvelope(extractJson(text), recipe.sourcePrompt);
+  let text = "";
+  try {
+    text = await complete(EDIT_SYSTEM_PROMPT + "\n\n" + DESIGN_SYSTEM_PROMPT, user, clock, onProgress);
+    return parseEnvelope(extractJson(text), recipe.sourcePrompt);
+  } catch (error) {
+    if (error instanceof DesignError && (error.code === "KEY_MISSING" || error.code === "TIMEOUT" || error.code === "CLAUDE_REJECTED")) {
+      throw error;
+    }
+    if (clock && clock.remaining() < minClaudeRetryMs()) {
+      throw claudeResponseInvalidError(
+        "Claude's reply was not a usable design, and there was not enough time left to repair it.",
+      );
+    }
+    return repairEnvelope(text || "invalid reply", recipe.sourcePrompt, clock, onProgress);
+  }
 }
 
 export { DESIGN_TIMEOUT_MESSAGE };

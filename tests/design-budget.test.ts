@@ -148,7 +148,7 @@ test("an invalid Claude reply is not retried when too little time remains", asyn
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "deadline-retry");
       assert.equal(status, 200);
       assert.equal(payload.code, "CLAUDE_RESPONSE_INVALID");
-      assert.match(String(payload.error), /not enough time left to ask again/);
+      assert.match(String(payload.error), /not enough time left to repair/);
       assert.equal(calls(), 1);
       assert.equal(payload.recipe, undefined);
       assertTiming(payload);
@@ -156,7 +156,7 @@ test("an invalid Claude reply is not retried when too little time remains", asyn
   );
 });
 
-test("an invalid Claude reply is retried when enough time remains", async () => {
+test("an invalid Claude reply is repaired when enough time remains", async () => {
   await withMockClaude(
     (_req, res, calls) => {
       res.setHeader("content-type", "application/json");
@@ -312,8 +312,8 @@ test("a compact Claude recipe still builds the requested piece", async () => {
       const { payload } = await postDesign("a single camp kitchen drawer box", "compact-sse");
       assert.equal((payload.recipe as { title?: string } | undefined)?.title, "Camp drawer");
       assert.equal(seen.stream, true);
-      assert.equal(seen.max_tokens, 12000);
-      assert.equal(seen.effort, "high");
+      assert.equal(seen.max_tokens, 8000);
+      assert.equal(seen.effort, "medium");
       assertTiming(payload);
     },
   );
@@ -322,7 +322,7 @@ test("a compact Claude recipe still builds the requested piece", async () => {
 test("the client failure notice shows Claude, geometry, and response timing", () => {
   const notice = designFailureNotice(
     {
-      error: "The design took too long. Try again, or describe a simpler version of the same piece.",
+      error: "The design took too long. Press Design again, or describe a simpler version of the same piece.",
       code: "TIMEOUT",
       timing: { claudeMs: 40120, geometryMs: 0, responseBytes: 214 },
     },
@@ -330,5 +330,38 @@ test("the client failure notice shows Claude, geometry, and response timing", ()
     errorText,
   );
   assert.match(notice, /took too long/);
+  assert.match(notice, /Press Design again/);
   assert.match(notice, /Timing: Claude 40120 ms, geometry 0 ms, response 214 bytes\./);
+});
+
+test("a streamed Design reports drafted parts before the final recipe", async () => {
+  await withMockClaude(
+    (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(chunk as Buffer));
+      req.on("end", () => {
+        res.setHeader("content-type", "text/event-stream");
+        const first = '{"recipe":{"title":"Camp drawer","parts":[{"id":"box","name":"Drawer box","solids":[';
+        const rest = '{"op":"box","size":[120,80,40],"at":[0,0,20]}]},{"id":"lid","name":"Lid","solids":[{"op":"box","size":[120,80,8],"at":[0,0,44]}]}]},"manufacturable":true,"manufacturingNotes":"","closestBuildable":null}';
+        res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":' + JSON.stringify(first) + "}}\n\n");
+        res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":' + JSON.stringify(rest) + "}}\n\n");
+        res.write('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+        res.end();
+      });
+    },
+    async () => {
+      const response = await design(
+        new Request("http://fieldform.local/api/design", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "progress-sse" },
+          body: JSON.stringify({ prompt: "a single camp kitchen drawer box", quantity: 1 }),
+        }),
+      );
+      const raw = await response.text();
+      assert.match(raw, /"progress":true/);
+      assert.match(raw, /parts drafted|Shaping parts|Reading your idea|Checking it can be built/);
+      const payload = (await readDesignPayload(new Response(raw, { headers: response.headers }))) as Record<string, unknown>;
+      assert.equal((payload.recipe as { title?: string } | undefined)?.title, "Camp drawer");
+    },
+  );
 });

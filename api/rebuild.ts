@@ -1,6 +1,6 @@
 import { fulfillRebuild, functionCrash, jsonResponse, readJson } from "../server/actions.js";
 
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 300 };
 
 export async function POST(request: Request): Promise<Response> {
   try {

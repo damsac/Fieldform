@@ -129,6 +129,24 @@ test("diagnostic slow streams keepalives and then JSON", async () => {
   }
 });
 
+test("diagnostic slow accepts a duration in seconds", async () => {
+  const started = Date.now();
+  const response = await design(
+    new Request("http://fieldform.local/api/design", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ diagnostic: "slow", seconds: 1 }),
+    }),
+  );
+  const raw = await response.text();
+  const elapsed = Date.now() - started;
+  const payload = (await readDesignPayload(new Response(raw, { headers: response.headers }))) as Record<string, unknown>;
+  assert.equal(payload.diagnostic, "slow");
+  assert.equal(payload.ok, true);
+  assert.ok(Number(payload.streamedMs) >= 900);
+  assert.ok(elapsed >= 900);
+});
+
 test("a custom prompt still requires the model and is not treated as a diagnostic", async () => {
   const previous = process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;

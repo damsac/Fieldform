@@ -64,7 +64,7 @@ function parseJsonBody(raw: string): unknown | undefined {
     for (const line of lines) {
       try {
         const parsed = JSON.parse(line) as unknown;
-        if (parsed && typeof parsed === "object" && (parsed as { keepalive?: unknown }).keepalive === true) continue;
+        if (isStreamControl(parsed)) continue;
         last = parsed;
       } catch {
         // Ignore a partial keepalive line.
@@ -157,12 +157,88 @@ export function diagnosticNotice(payload: unknown, elapsedMs: number): string {
   return failure.startsWith("Diagnostic ") ? failure : "Diagnostic " + kind + " failed. " + failure;
 }
 
-export async function readDesignPayload(response: Response): Promise<unknown> {
-  const raw = await response.text();
-  const contentType = response.headers.get("content-type");
+export interface DesignProgress {
+  progress: true;
+  stage: string;
+  parts: number;
+}
+
+function isStreamControl(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const record = value as { keepalive?: unknown; progress?: unknown };
+  return record.keepalive === true || record.progress === true;
+}
+
+export function progressFromLine(value: unknown): DesignProgress | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as { progress?: unknown; stage?: unknown; parts?: unknown };
+  if (record.progress !== true || typeof record.stage !== "string" || !record.stage.trim()) return null;
+  const parts = Number(record.parts);
+  return { progress: true, stage: record.stage.trim(), parts: Number.isFinite(parts) ? Math.max(0, Math.round(parts)) : 0 };
+}
+
+export function designStepForStage(stage: string): number {
+  if (/checking/i.test(stage)) return 2;
+  if (/shaping|repairing/i.test(stage)) return 1;
+  return 0;
+}
+
+export function progressLabel(update: DesignProgress): string {
+  if (update.parts > 0) {
+    return update.stage + ": " + update.parts + (update.parts === 1 ? " part drafted" : " parts drafted");
+  }
+  return update.stage;
+}
+
+function payloadFromRaw(raw: string, status: number, contentType: string | null): unknown {
   if (!looksLikeHtml(raw, contentType)) {
     const parsed = parseJsonBody(raw);
     if (parsed !== undefined) return parsed;
   }
-  return { error: nonJsonDesignNotice(response.status, contentType, raw) };
+  return { error: nonJsonDesignNotice(status, contentType, raw) };
+}
+
+export async function readDesignPayload(
+  response: Response,
+  onProgress?: (update: DesignProgress) => void,
+): Promise<unknown> {
+  const contentType = response.headers.get("content-type");
+  if (!response.body) {
+    const raw = await response.text();
+    return payloadFromRaw(raw, response.status, contentType);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let raw = "";
+  let buffer = "";
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    const text = decoder.decode(chunk.value, { stream: true });
+    raw += text;
+    if (!onProgress) continue;
+    buffer += text;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const update = progressFromLine(JSON.parse(trimmed) as unknown);
+        if (update) onProgress(update);
+      } catch {
+        // Ignore a partial or non-JSON stream line.
+      }
+    }
+  }
+  raw += decoder.decode();
+  if (onProgress && buffer.trim()) {
+    try {
+      const update = progressFromLine(JSON.parse(buffer.trim()) as unknown);
+      if (update) onProgress(update);
+    } catch {
+      // The final line is the design payload, not a progress event.
+    }
+  }
+  return payloadFromRaw(raw, response.status, contentType);
 }

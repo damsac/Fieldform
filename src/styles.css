@@ -255,6 +255,12 @@ button { cursor: pointer; }
   color: #181b21;
 }
 
+.ff-progress-note {
+  margin: 8px 0 0;
+  color: #3f4a3a;
+  font-size: 13px;
+}
+
 .ff-progress-card ol {
   margin: 10px 0 0;
   padding: 0;

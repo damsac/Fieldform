@@ -14,6 +14,7 @@ import {
   type DesignTiming,
 } from "./errors.js";
 import { designFromPrompt, modelConfigured, reviseDesign } from "./model.js";
+import { progressEvent, type ProgressFn } from "./progress.js";
 import { diagnosticKind, runDiagnostic } from "./diagnostic.js";
 import {
   assertMeshFits,
@@ -110,11 +111,16 @@ function attachTiming(error: unknown, clock: DesignClock): never {
   throw failed;
 }
 
-export async function runDesignJob(prompt: string, quantity: 1 | 5 | 25, clock = createDesignClock()): Promise<DesignBody> {
+export async function runDesignJob(
+  prompt: string,
+  quantity: 1 | 5 | 25,
+  clock = createDesignClock(),
+  onProgress?: ProgressFn,
+): Promise<DesignBody> {
   const claudeStarted = Date.now();
   let envelope;
   try {
-    envelope = await designFromPrompt(prompt, clock);
+    envelope = await designFromPrompt(prompt, clock, onProgress);
   } catch (error) {
     clock.claudeMs += Date.now() - claudeStarted;
     attachTiming(error, clock);
@@ -138,6 +144,7 @@ export async function runDesignJob(prompt: string, quantity: 1 | 5 | 25, clock =
     throw timeout;
   }
 
+  onProgress?.(progressEvent("Checking it can be built", recipe.parts.length));
   const geometryStarted = Date.now();
   let result;
   try {
@@ -251,12 +258,12 @@ function missingKey(timing: DesignTiming): ActionResult {
   return { status: missing.status, body: { error: missing.message, code: missing.code, timing } };
 }
 
-export async function fulfillDesign(body: unknown, caller = "published"): Promise<ActionResult> {
+export async function fulfillDesign(body: unknown, caller = "published", onProgress?: ProgressFn): Promise<ActionResult> {
   const clock = createDesignClock();
   try {
     const record = recordOf(body);
     const diagnostic = diagnosticKind(record.diagnostic);
-    if (diagnostic) return runDiagnostic(diagnostic, clock);
+    if (diagnostic) return runDiagnostic(diagnostic, clock, record.seconds);
     const jobId = typeof record.jobId === "string" ? record.jobId.trim() : "";
     if (jobId) return withTiming(readJob(jobId), clock.snapshot());
     const prompt = cleanPrompt(record.prompt);
@@ -270,13 +277,13 @@ export async function fulfillDesign(body: unknown, caller = "published"): Promis
         body: { error: "Too many design requests. Wait a few minutes and try again.", timing: clock.snapshot() },
       };
     }
-    return { status: 200, body: await runDesignJob(prompt, quantityOf(record.quantity), clock) };
+    return { status: 200, body: await runDesignJob(prompt, quantityOf(record.quantity), clock, onProgress) };
   } catch (error) {
     return publicDesignError(error, clock.snapshot());
   }
 }
 
-export async function fulfillRevise(body: unknown, caller = "published"): Promise<ActionResult> {
+export async function fulfillRevise(body: unknown, caller = "published", onProgress?: ProgressFn): Promise<ActionResult> {
   const clock = createDesignClock();
   const record = recordOf(body);
   const jobId = typeof record.jobId === "string" ? record.jobId.trim() : "";
@@ -301,12 +308,14 @@ export async function fulfillRevise(body: unknown, caller = "published"): Promis
         typeof record.partId === "string" ? record.partId : undefined,
         typeof record.partName === "string" ? record.partName : undefined,
         clock,
+        onProgress,
       );
     } catch (error) {
       clock.claudeMs += Date.now() - claudeStarted;
       throw error;
     }
     clock.claudeMs += Date.now() - claudeStarted;
+    onProgress?.(progressEvent("Checking it can be built", envelope.recipe.parts.length));
     const geometryStarted = Date.now();
     const result = publicDesign(await realizeRecipe(envelope.recipe, quantityOf(record.quantity), true));
     clock.geometryMs += Date.now() - geometryStarted;

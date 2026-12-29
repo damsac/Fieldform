@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Studio from "./Studio";
 import { readDesignResult, type ApiDesign } from "./designGuard";
-import { designFailureNotice, diagnosticNotice, readDesignPayload, withElapsed } from "./designResponse";
+import { designFailureNotice, designStepForStage, diagnosticNotice, progressLabel, readDesignPayload, withElapsed } from "./designResponse";
 import { colorsForMaterial, MATERIAL_MAP, materialsForRecipe } from "./engine/materials";
 import type { ColorSpec, MaterialId } from "./engine/types";
 import { errorText, textOf } from "./text";
@@ -49,7 +49,7 @@ function isFailurePayload(payload: unknown): boolean {
 }
 
 async function waitForJob(jobId: string): Promise<unknown> {
-  const deadline = Date.now() + 120000;
+  const deadline = Date.now() + 300000;
   while (Date.now() < deadline) {
     const startedAt = performance.now();
     const response = await fetch("/api/design", {
@@ -84,6 +84,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [noticeTone, setNoticeTone] = useState<"note" | "error">("note");
   const [designStep, setDesignStep] = useState(0);
+  const [designProgress, setDesignProgress] = useState("");
   const [design, setDesign] = useState<ApiDesign | null>(null);
   const [quantity, setQuantity] = useState<1 | 5 | 25>(1);
   const [selectedPart, setSelectedPart] = useState<string | null>(null);
@@ -126,6 +127,7 @@ export default function App() {
     setBusy(true);
     setNotice("");
     setDesignStep(0);
+    setDesignProgress("Reading your idea");
     const startedAt = performance.now();
     try {
       const response = await fetch("/api/design", {
@@ -133,7 +135,10 @@ export default function App() {
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson, application/json" },
         body: JSON.stringify({ prompt: request, quantity }),
       });
-      const started = (await readDesignPayload(response)) as { jobId?: string };
+      const started = (await readDesignPayload(response, (update) => {
+        setDesignStep(designStepForStage(update.stage));
+        setDesignProgress(progressLabel(update));
+      })) as { jobId?: string };
       const elapsedMs = performance.now() - startedAt;
       if (!response.ok || isFailurePayload(started)) {
         setNoticeTone("error");
@@ -165,7 +170,7 @@ export default function App() {
     }
   };
 
-  const runDiagnostic = async (kind: "ping" | "geometry" | "claude" | "slow") => {
+  const runDiagnostic = async (kind: "ping" | "geometry" | "claude" | "slow", seconds?: number) => {
     if (busy) return;
     setBusy(true);
     setNotice("");
@@ -175,7 +180,7 @@ export default function App() {
       const response = await fetch("/api/design", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/x-ndjson, application/json" },
-        body: JSON.stringify({ diagnostic: kind }),
+        body: JSON.stringify(seconds ? { diagnostic: kind, seconds } : { diagnostic: kind }),
       });
       const payload = await readDesignPayload(response);
       const failed = !payload || typeof payload !== "object" || (payload as { ok?: unknown }).ok !== true;
@@ -244,6 +249,7 @@ export default function App() {
     setBusy(true);
     setNotice("");
     setDesignStep(0);
+    setDesignProgress("Reading your idea");
     const startedAt = performance.now();
     try {
       const response = await fetch("/api/revise", {
@@ -257,7 +263,10 @@ export default function App() {
           quantity,
         }),
       });
-      const started = (await readDesignPayload(response)) as { jobId?: string };
+      const started = (await readDesignPayload(response, (update) => {
+        setDesignStep(designStepForStage(update.stage));
+        setDesignProgress(progressLabel(update));
+      })) as { jobId?: string };
       const elapsedMs = performance.now() - startedAt;
       if (!response.ok || isFailurePayload(started)) {
         setNoticeTone("error");
@@ -355,17 +364,6 @@ export default function App() {
       ].filter(Boolean).slice(0, 5)
     : [];
 
-  useEffect(() => {
-    if (!busy) return;
-    setDesignStep(0);
-    const first = window.setTimeout(() => setDesignStep(1), 8000);
-    const second = window.setTimeout(() => setDesignStep(2), 22000);
-    return () => {
-      window.clearTimeout(first);
-      window.clearTimeout(second);
-    };
-  }, [busy]);
-
   return (
     <div className="ff-shell">
       <header className="ff-topbar">
@@ -424,20 +422,26 @@ export default function App() {
             <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("slow")}>
               Slow
             </button>
+            <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("slow", 90)}>
+              Slow 90
+            </button>
+            <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("slow", 150)}>
+              Slow 150
+            </button>
           </div>
         )}
       </section>
 
       {!design && (
         <div className="ff-stage-col" style={{ marginTop: 24 }}>
-          <Studio mesh={null} recipe={null} selectedPart={null} onSelectPart={() => undefined} designing={busy} designStep={designStep} />
+          <Studio mesh={null} recipe={null} selectedPart={null} onSelectPart={() => undefined} designing={busy} designStep={designStep} designProgress={designProgress} />
         </div>
       )}
 
       {design && recipe && (
         <main className="ff-studio">
           <div className="ff-stage-col">
-            <Studio mesh={design.mesh} recipe={recipe} selectedPart={selectedPart} onSelectPart={setSelectedPart} designing={busy} designStep={designStep} />
+            <Studio mesh={design.mesh} recipe={recipe} selectedPart={selectedPart} onSelectPart={setSelectedPart} designing={busy} designStep={designStep} designProgress={designProgress} />
             <div className="ff-follow-bar">
               <div className="ff-follow-head">
                 <strong>Change this design</strong>

@@ -1,5 +1,6 @@
 import { stampResponseBytes } from "./budget.js";
 import { functionCrash, type ActionResult } from "./actions.js";
+import type { DesignProgress } from "./progress.js";
 
 export const NDJSON_CONTENT_TYPE = "application/x-ndjson; charset=utf-8";
 
@@ -7,7 +8,9 @@ function line(value: unknown): string {
   return JSON.stringify(value) + "\n";
 }
 
-export function ndjsonResponse(work: Promise<ActionResult>): Response {
+export function ndjsonResponse(
+  work: Promise<ActionResult> | ((progress: (event: DesignProgress) => void) => Promise<ActionResult>),
+): Response {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -21,7 +24,7 @@ export function ndjsonResponse(work: Promise<ActionResult>): Response {
         }
       }, 2000);
       try {
-        const result = await work;
+        const result = typeof work === "function" ? await work((event) => send(event)) : await work;
         send(stampResponseBytes(result.body));
       } catch (error) {
         send(stampResponseBytes(functionCrash(error).body));

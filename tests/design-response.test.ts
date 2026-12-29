@@ -38,9 +38,9 @@ test("the HTML title is read in full, including an escaped apostrophe", () => {
   );
 });
 
-test("NDJSON Design bodies use the final JSON line and ignore keepalives", async () => {
+test("NDJSON Design bodies use the final JSON line and ignore keepalives and progress", async () => {
   const response = new Response(
-    '{"keepalive":true}\n{"keepalive":true}\n{"error":"The design took too long. Try again, or describe a simpler version of the same piece.","code":"TIMEOUT"}\n',
+    '{"keepalive":true}\n{"progress":true,"stage":"Shaping parts","parts":3}\n{"keepalive":true}\n{"error":"The design took too long. Press Design again, or describe a simpler version of the same piece.","code":"TIMEOUT"}\n',
     { status: 200, headers: { "content-type": "application/x-ndjson; charset=utf-8" } },
   );
   const payload = (await readDesignPayload(response)) as { code?: string; keepalive?: boolean };

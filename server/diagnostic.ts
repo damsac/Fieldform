@@ -31,7 +31,11 @@ function timed(body: Record<string, unknown>, timing: DesignTiming): { status: n
   return { status: 200, body: { ...body, timing } };
 }
 
-export async function runDiagnostic(kind: DiagnosticKind, clock: DesignClock = createDesignClock()): Promise<{
+export async function runDiagnostic(
+  kind: DiagnosticKind,
+  clock: DesignClock = createDesignClock(),
+  seconds?: unknown,
+): Promise<{
   status: number;
   body: Record<string, unknown>;
 }> {
@@ -41,7 +45,7 @@ export async function runDiagnostic(kind: DiagnosticKind, clock: DesignClock = c
 
   if (kind === "slow") {
     const started = Date.now();
-    await new Promise((resolve) => setTimeout(resolve, slowDiagnosticMs()));
+    await new Promise((resolve) => setTimeout(resolve, slowDiagnosticMs(seconds)));
     return timed({ diagnostic: "slow", ok: true, streamedMs: Date.now() - started }, clock.snapshot());
   }
 
