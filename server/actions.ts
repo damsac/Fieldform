@@ -1,5 +1,5 @@
 import { realizeRecipe, publicDesign } from "../src/engine/design.js";
-import { isMaterialId, MATERIAL_MAP, materialsForRecipe } from "../src/engine/materials.js";
+import { isMaterialId, MATERIAL_MAP, materialsForRecipe, retargetMaterialCopy } from "../src/engine/materials.js";
 import { quoteDesign } from "../src/engine/pricing.js";
 import { validateRecipe } from "../src/engine/validate.js";
 import type { GeometryRecipe } from "../src/engine/types.js";
@@ -328,6 +328,7 @@ export async function fulfillRebuild(body: unknown): Promise<ActionResult> {
         hex: String(color.hex || recipe.color.hex),
       };
     }
+    const previousMaterial = recipe.material;
     if (typeof record.material === "string" && isMaterialId(record.material)) {
       const allowed = materialsForRecipe(recipe).some((material) => material.id === record.material);
       if (!allowed) {
@@ -337,9 +338,17 @@ export async function fulfillRebuild(body: unknown): Promise<ActionResult> {
     }
     const validated = validateRecipe(recipe, recipe.sourcePrompt);
     if (typeof record.material === "string" && isMaterialId(record.material)) {
-      validated.material = record.material;
-      validated.process = MATERIAL_MAP[record.material].process;
-      validated.exportKind = MATERIAL_MAP[record.material].fileKind;
+      const nextMaterial = record.material;
+      validated.material = nextMaterial;
+      validated.process = MATERIAL_MAP[nextMaterial].process;
+      validated.exportKind = MATERIAL_MAP[nextMaterial].fileKind;
+      if (nextMaterial !== previousMaterial) {
+        validated.summary = retargetMaterialCopy(validated.summary, previousMaterial, nextMaterial);
+        validated.howItWorks = retargetMaterialCopy(validated.howItWorks, previousMaterial, nextMaterial);
+        validated.durability = MATERIAL_MAP[nextMaterial].durability;
+        validated.features = validated.features.map((item) => retargetMaterialCopy(item, previousMaterial, nextMaterial));
+        validated.highlights = validated.highlights.map((item) => retargetMaterialCopy(item, previousMaterial, nextMaterial));
+      }
     }
     const result = await realizeRecipe(validated, quantityOf(record.quantity), false);
     return { status: 200, body: publicDesign(result) };

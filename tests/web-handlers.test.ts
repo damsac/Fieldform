@@ -105,6 +105,49 @@ test("published rebuild function returns a mesh without the model", async () => 
   assert.ok((payload.mesh?.triangles?.length || 0) > 0);
 });
 
+test("switching material updates the shopping copy", async () => {
+  const response = await rebuild(
+    new Request("http://fieldform.local/api/rebuild", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        quantity: 1,
+        material: "ti_gr5",
+        color: { name: "Raw Finish", hex: "#B9B3AA" },
+        recipe: {
+          version: 1,
+          title: "Low SUV Roof Cargo Rack",
+          summary: "A low aluminum rack that sits close to a small SUV roof.",
+          sourcePrompt: "a low cargo rack for a small SUV roof",
+          process: "cnc",
+          material: "alu_5052",
+          color: { name: "Raw Finish", hex: "#C4CCD4" },
+          wallMm: 2,
+          features: ["aluminum rails"],
+          highlights: ["5052 aluminum, light and strong."],
+          howItWorks: "The aluminum rack sits close to the roof.",
+          durability: "5052 aluminum, naturally corrosion-resistant and light.",
+          exportKind: "DXF",
+          parts: [
+            { id: "rail-left", name: "Left rail", solids: [{ op: "box", size: [420, 36, 28], at: [0, -180, 40] }] },
+            { id: "rail-right", name: "Right rail", solids: [{ op: "box", size: [420, 36, 28], at: [0, 180, 40] }] },
+          ],
+        },
+      }),
+    }),
+  );
+  const payload = (await response.json()) as {
+    recipe?: { material?: string; summary?: string; durability?: string; howItWorks?: string; highlights?: string[] };
+  };
+  assert.equal(response.status, 200);
+  assert.equal(payload.recipe?.material, "ti_gr5");
+  assert.match(payload.recipe?.summary || "", /Grade 5 Titanium/);
+  assert.doesNotMatch(payload.recipe?.summary || "", /aluminum/i);
+  assert.match(payload.recipe?.durability || "", /titanium/i);
+  assert.match(payload.recipe?.howItWorks || "", /Grade 5 Titanium/);
+  assert.match(payload.recipe?.highlights?.[0] || "", /Grade 5 Titanium/);
+});
+
 test("node loads the compiled published design function and returns JSON", async () => {
   const { mkdtempSync, writeFileSync, symlinkSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

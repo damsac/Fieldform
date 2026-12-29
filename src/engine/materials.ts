@@ -296,3 +296,28 @@ export function defaultMaterialForProcess(process: ProcessId): MaterialSpec {
 export function colorsForMaterial(id: MaterialId): ColorSpec[] {
   return MATERIAL_MAP[id]?.colors ?? MATERIAL_MAP.sls_nylon.colors;
 }
+
+const MATERIAL_PHRASES: Record<MaterialId, string[]> = {
+  sls_nylon: ["Matte Nylon", "PA12 nylon", "nylon"],
+  tpu: ["Flexible TPU", "TPU"],
+  alu_5052: ["Brushed Aluminum", "5052 aluminum", "aluminum", "aluminium"],
+  ti_gr5: ["Grade 5 Titanium", "Grade 5 titanium", "titanium"],
+  birch_plywood: ["Baltic Birch", "birch plywood", "birch"],
+  hdpe: ["Rotomolded HDPE", "HDPE"],
+  ultra_200x: ["Ultra 200X"],
+  xpac_vx21: ["X-Pac VX21", "X-Pac"],
+  cordura_1000d: ["1000D Cordura", "Cordura"],
+  waxed_canvas: ["Waxed canvas", "waxed canvas"],
+};
+
+function replacePhrase(text: string, from: string, to: string): string {
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(escaped, "gi"), to);
+}
+
+export function retargetMaterialCopy(text: string, fromId: MaterialId, toId: MaterialId): string {
+  if (!text || fromId === toId) return text;
+  const replacement = MATERIAL_MAP[toId]?.name ?? text;
+  const phrases = [...(MATERIAL_PHRASES[fromId] ?? [])].sort((a, b) => b.length - a.length);
+  return phrases.reduce((next, phrase) => replacePhrase(next, phrase, replacement), text);
+}

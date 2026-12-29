@@ -225,6 +225,10 @@ export default function App() {
       }
       setDesign(parsed.design);
       setQuantity(qty);
+      if (parsed.design.manufacturing.closestNote) {
+        setNoticeTone("note");
+        setNotice(parsed.design.manufacturing.closestNote);
+      } else setNotice("");
     } catch {
       setNoticeTone("error");
       setNotice("Could not update that option.");
