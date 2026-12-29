@@ -10,13 +10,17 @@ import {
   timeoutError,
 } from "./errors.js";
 import { textOf } from "../src/text.js";
+import { DESIGN_DEADLINE_MS, minClaudeRetryMs, type DesignClock } from "./budget.js";
 
 const MODEL_ID = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
-const API_BASE = process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";
 const API_VERSION = process.env.ANTHROPIC_VERSION || "2023-06-01";
 
 export function modelConfigured(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY && process.env.ANTHROPIC_API_KEY.trim());
+}
+
+function apiBase(): string {
+  return process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";
 }
 
 interface ModelEnvelope {
@@ -50,14 +54,23 @@ function textFromContent(content: unknown): string {
   return texts.join("\n").trim();
 }
 
-async function requestModel(system: string, user: string, structured: boolean): Promise<Response> {
+function callBudgetMs(clock?: DesignClock): number {
+  if (!clock) return DESIGN_DEADLINE_MS;
+  const remaining = clock.remaining();
+  if (remaining < 50) {
+    throw timeoutError("The design request ran out of time before Claude could finish.");
+  }
+  return remaining;
+}
+
+async function requestModel(system: string, user: string, structured: boolean, clock?: DesignClock): Promise<Response> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw keyMissingError();
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45000);
+  const timer = setTimeout(() => controller.abort(), callBudgetMs(clock));
   try {
-    return await fetch(API_BASE + "/v1/messages", {
+    return await fetch(apiBase() + "/v1/messages", {
       method: "POST",
       headers: {
         "x-api-key": key,
@@ -85,7 +98,7 @@ async function requestModel(system: string, user: string, structured: boolean): 
   } catch (error) {
     if (error instanceof DesignError) throw error;
     if (error instanceof Error && (error.name === "AbortError" || /aborted/i.test(error.message))) {
-      throw timeoutError();
+      throw timeoutError("The design request ran out of time before Claude could finish.");
     }
     throw claudeRejectedError(0);
   } finally {
@@ -93,14 +106,21 @@ async function requestModel(system: string, user: string, structured: boolean): 
   }
 }
 
-async function complete(system: string, user: string): Promise<string> {
-  let response = await requestModel(system, user, true);
+async function complete(system: string, user: string, clock?: DesignClock): Promise<string> {
+  let response = await requestModel(system, user, true, clock);
   if (response.status === 400) {
+    if (clock && clock.remaining() < minClaudeRetryMs()) {
+      throw claudeRejectedError(
+        400,
+        "Claude rejected the structured design request (HTTP 400), and there was not enough time left to retry.",
+      );
+    }
     console.error("Claude structured output was rejected with HTTP 400; retrying as plain JSON.");
     response = await requestModel(
       system + "\nReturn only one JSON object. Do not wrap it in markdown.",
       user,
       false,
+      clock,
     );
   }
   if (!response.ok) {
@@ -143,21 +163,27 @@ function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
   }
 }
 
-export async function designFromPrompt(prompt: string): Promise<ModelEnvelope> {
+export async function designFromPrompt(prompt: string, clock?: DesignClock): Promise<ModelEnvelope> {
   const user =
     "Customer request:\n" +
     prompt +
     "\n\nInvent a new geometry recipe for this exact request. Do not substitute a preset product.";
   try {
-    const text = await complete(DESIGN_SYSTEM_PROMPT, user);
+    const text = await complete(DESIGN_SYSTEM_PROMPT, user, clock);
     return parseEnvelope(extractJson(text), prompt);
   } catch (error) {
     if (error instanceof DesignError && (error.code === "KEY_MISSING" || error.code === "TIMEOUT" || error.code === "CLAUDE_REJECTED")) {
       throw error;
     }
+    if (clock && clock.remaining() < minClaudeRetryMs()) {
+      throw claudeResponseInvalidError(
+        "Claude's reply was not a usable design, and there was not enough time left to ask again.",
+      );
+    }
     const retry = await complete(
       DESIGN_SYSTEM_PROMPT,
       user + "\n\nYour previous reply was invalid. Return valid JSON only.",
+      clock,
     );
     return parseEnvelope(extractJson(retry), prompt);
   }

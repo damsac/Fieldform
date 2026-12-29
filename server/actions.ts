@@ -3,15 +3,34 @@ import { isMaterialId, MATERIAL_MAP } from "../src/engine/materials.js";
 import { quoteDesign } from "../src/engine/pricing.js";
 import { validateRecipe } from "../src/engine/validate.js";
 import type { GeometryRecipe } from "../src/engine/types.js";
-import { DesignError, geometryBuildFailedError, keyMissingError, publicDesignError } from "./errors.js";
+import {
+  DesignError,
+  emptyTiming,
+  geometryBuildFailedError,
+  keyMissingError,
+  publicDesignError,
+  timeoutError,
+  type DesignTiming,
+} from "./errors.js";
 import { designFromPrompt, modelConfigured, reviseDesign } from "./model.js";
+import {
+  assertMeshFits,
+  assertRecipeFits,
+  assertResponseFits,
+  createDesignClock,
+  MIN_GEOMETRY_MS,
+  stampResponseBytes,
+  withinDeadline,
+  type DesignClock,
+} from "./budget.js";
 
-type DesignBody = ReturnType<typeof publicDesign>;
+type DesignBody = ReturnType<typeof publicDesign> & { timing: DesignTiming };
+type JobResult = ReturnType<typeof publicDesign> & { timing?: DesignTiming };
 
 type JobState =
   | { status: "pending"; createdAt: number }
-  | { status: "done"; createdAt: number; result: DesignBody }
-  | { status: "error"; createdAt: number; httpStatus: number; body: { error: string; code: string; httpStatus?: number } };
+  | { status: "done"; createdAt: number; result: JobResult }
+  | { status: "error"; createdAt: number; httpStatus: number; body: { error: string; code: string; httpStatus?: number; timing?: DesignTiming } };
 
 export type ActionResult = { status: number; body: unknown };
 
@@ -57,31 +76,84 @@ export function allowDesign(caller: string): boolean {
   return true;
 }
 
+function withTiming(result: ActionResult, timing: DesignTiming): ActionResult {
+  if (!result.body || typeof result.body !== "object" || Array.isArray(result.body)) return result;
+  const body = result.body as Record<string, unknown>;
+  if (body.timing) return result;
+  return { status: result.status, body: { ...body, timing } };
+}
+
 export function readJob(jobId: string): ActionResult {
   const job = jobs.get(jobId);
   if (!job) {
-    return { status: 404, body: { error: "That design job was not found.", code: "JOB_NOT_FOUND" } };
+    return { status: 404, body: { error: "That design job was not found.", code: "JOB_NOT_FOUND", timing: emptyTiming() } };
   }
-  if (job.status === "pending") return { status: 200, body: { status: "pending" } };
+  if (job.status === "pending") return { status: 200, body: { status: "pending", timing: emptyTiming() } };
   if (job.status === "error") return { status: job.httpStatus, body: job.body };
   return { status: 200, body: { status: "done", result: job.result } };
 }
 
-export async function runDesignJob(prompt: string, quantity: 1 | 5 | 25): Promise<DesignBody> {
-  const envelope = await designFromPrompt(prompt);
+function attachTiming(error: unknown, clock: DesignClock): never {
+  if (error instanceof DesignError) {
+    error.timing = clock.snapshot();
+    throw error;
+  }
+  if (error instanceof Error && (error.name === "AbortError" || /timed out|aborted|ran out of time/i.test(error.message))) {
+    const timeout = timeoutError(error.message.includes("ran out of time") ? error.message : "The design request timed out.");
+    timeout.timing = clock.snapshot();
+    throw timeout;
+  }
+  const failed = geometryBuildFailedError();
+  failed.timing = clock.snapshot();
+  throw failed;
+}
+
+export async function runDesignJob(prompt: string, quantity: 1 | 5 | 25, clock = createDesignClock()): Promise<DesignBody> {
+  const claudeStarted = Date.now();
+  let envelope;
+  try {
+    envelope = await designFromPrompt(prompt, clock);
+  } catch (error) {
+    clock.claudeMs += Date.now() - claudeStarted;
+    attachTiming(error, clock);
+  }
+  clock.claudeMs += Date.now() - claudeStarted;
+
   let recipe = envelope.recipe;
   let requested: GeometryRecipe | undefined;
   if (!envelope.manufacturable && envelope.closestBuildable) {
     requested = envelope.recipe;
     recipe = envelope.closestBuildable;
   }
+  try {
+    assertRecipeFits(recipe);
+  } catch (error) {
+    attachTiming(error, clock);
+  }
+  if (clock.remaining() < MIN_GEOMETRY_MS) {
+    const timeout = timeoutError("Claude finished, but there was not enough time left to build the geometry.");
+    timeout.timing = clock.snapshot();
+    throw timeout;
+  }
+
+  const geometryStarted = Date.now();
   let result;
   try {
-    result = await realizeRecipe(recipe, quantity, true);
+    result = await withinDeadline(
+      clock,
+      realizeRecipe(recipe, quantity, true),
+      "The design request ran out of time while building the geometry.",
+    );
+    assertMeshFits(result.mesh.triangles.length);
   } catch (error) {
+    clock.geometryMs += Date.now() - geometryStarted;
     console.error(error instanceof Error ? error.message : "Geometry build failed.");
-    throw geometryBuildFailedError();
+    if (error instanceof DesignError) attachTiming(error, clock);
+    if (error instanceof Error && /ran out of time/i.test(error.message)) attachTiming(error, clock);
+    attachTiming(geometryBuildFailedError(), clock);
   }
+  clock.geometryMs += Date.now() - geometryStarted;
+
   if (requested) {
     result.requestedRecipe = requested;
     result.manufacturing.closestNote =
@@ -91,18 +163,27 @@ export async function runDesignJob(prompt: string, quantity: 1 | 5 | 25): Promis
   } else if (envelope.manufacturingNotes && result.manufacturing.closestNote) {
     result.manufacturing.closestNote += " " + envelope.manufacturingNotes;
   }
-  return publicDesign(result);
+
+  const body: DesignBody = { ...publicDesign(result), timing: clock.snapshot() };
+  try {
+    const stamped = stampResponseBytes(body);
+    assertResponseFits(Buffer.byteLength(JSON.stringify(stamped)));
+  } catch (error) {
+    attachTiming(error, clock);
+  }
+  return body;
 }
 
 export function beginDesignJob(prompt: string, quantity: 1 | 5 | 25): string {
   const jobId = newJobId();
+  const clock = createDesignClock();
   rememberJob(jobId, { status: "pending", createdAt: Date.now() });
-  void runDesignJob(prompt, quantity)
+  void runDesignJob(prompt, quantity, clock)
     .then((result) => {
       rememberJob(jobId, { status: "done", createdAt: Date.now(), result });
     })
     .catch((error) => {
-      const failure = publicDesignError(error);
+      const failure = publicDesignError(error, clock.snapshot());
       console.error(failure.body.code + ": " + failure.body.error);
       rememberJob(jobId, { status: "error", createdAt: Date.now(), httpStatus: failure.status, body: failure.body });
     });
@@ -149,25 +230,31 @@ export async function beginReviseJob(
   return { jobId };
 }
 
-function missingKey(): ActionResult {
+function missingKey(timing: DesignTiming): ActionResult {
   const missing = keyMissingError();
-  return { status: missing.status, body: { error: missing.message, code: missing.code } };
+  return { status: missing.status, body: { error: missing.message, code: missing.code, timing } };
 }
 
 export async function fulfillDesign(body: unknown, caller = "published"): Promise<ActionResult> {
-  const record = recordOf(body);
-  const jobId = typeof record.jobId === "string" ? record.jobId.trim() : "";
-  if (jobId) return readJob(jobId);
-  const prompt = cleanPrompt(record.prompt);
-  if (!prompt) return { status: 400, body: { error: "Describe the piece you want, then press Design." } };
-  if (!modelConfigured()) return missingKey();
-  if (!allowDesign(caller)) {
-    return { status: 429, body: { error: "Too many design requests. Wait a few minutes and try again." } };
-  }
+  const clock = createDesignClock();
   try {
-    return { status: 200, body: await runDesignJob(prompt, quantityOf(record.quantity)) };
+    const record = recordOf(body);
+    const jobId = typeof record.jobId === "string" ? record.jobId.trim() : "";
+    if (jobId) return withTiming(readJob(jobId), clock.snapshot());
+    const prompt = cleanPrompt(record.prompt);
+    if (!prompt) {
+      return { status: 400, body: { error: "Describe the piece you want, then press Design.", timing: clock.snapshot() } };
+    }
+    if (!modelConfigured()) return missingKey(clock.snapshot());
+    if (!allowDesign(caller)) {
+      return {
+        status: 429,
+        body: { error: "Too many design requests. Wait a few minutes and try again.", timing: clock.snapshot() },
+      };
+    }
+    return { status: 200, body: await runDesignJob(prompt, quantityOf(record.quantity), clock) };
   } catch (error) {
-    return publicDesignError(error);
+    return publicDesignError(error, clock.snapshot());
   }
 }
 
@@ -175,7 +262,10 @@ export async function fulfillRevise(body: unknown, caller = "published"): Promis
   const record = recordOf(body);
   const jobId = typeof record.jobId === "string" ? record.jobId.trim() : "";
   if (jobId) return readJob(jobId);
-  if (!modelConfigured()) return missingKey();
+  if (!modelConfigured()) {
+    const missing = keyMissingError();
+    return { status: missing.status, body: { error: missing.message, code: missing.code } };
+  }
   const instruction = cleanPrompt(record.instruction);
   if (!instruction) return { status: 400, body: { error: "Describe the change you want." } };
   if (!allowDesign(caller)) {
@@ -264,14 +354,26 @@ export function functionCrash(error: unknown): ActionResult {
   const message = error instanceof Error && error.message.trim()
     ? error.message
     : "The design function failed before it could return a result.";
-  return { status: 500, body: { error: message, code: "FUNCTION_FAILED" } };
+  return { status: 500, body: { error: message, code: "FUNCTION_FAILED", timing: emptyTiming() } };
 }
 
 export function jsonResponse(result: ActionResult): Response {
-  return Response.json(result.body, {
-    status: result.status,
-    headers: { "cache-control": "no-store" },
-  });
+  try {
+    const body = stampResponseBytes(result.body);
+    return Response.json(body, {
+      status: result.status,
+      headers: { "cache-control": "no-store" },
+    });
+  } catch {
+    return Response.json(
+      {
+        error: "The design function failed before it could return a result.",
+        code: "FUNCTION_FAILED",
+        timing: emptyTiming(),
+      },
+      { status: 500, headers: { "cache-control": "no-store" } },
+    );
+  }
 }
 
 export async function readJson(request: Request): Promise<unknown> {

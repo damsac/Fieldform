@@ -12,8 +12,9 @@ import {
   quantityOf,
   readJob,
 } from "./actions.js";
-import { keyMissingError } from "./errors.js";
+import { emptyTiming, keyMissingError } from "./errors.js";
 import { modelConfigured } from "./model.js";
+import { stampResponseBytes } from "./budget.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -34,7 +35,7 @@ function rateLimit(req: express.Request, res: express.Response, next: express.Ne
   const now = Date.now();
   const recent = (hits.get(ip) ?? []).filter((stamp) => now - stamp < WINDOW_MS);
   if (recent.length >= MAX_PER_WINDOW) {
-    res.status(429).json({ error: "Too many design requests. Wait a few minutes and try again." });
+    res.status(429).json(stampResponseBytes({ error: "Too many design requests. Wait a few minutes and try again.", timing: emptyTiming() }));
     return;
   }
   recent.push(now);
@@ -47,26 +48,31 @@ app.get("/api/health", (_req, res) => {
   res.status(health.status).json(health.body);
 });
 
+function sendDesign(res: express.Response, status: number, body: Record<string, unknown>): void {
+  const timed = body.timing ? body : { ...body, timing: emptyTiming() };
+  res.status(status).json(stampResponseBytes(timed));
+}
+
 app.post("/api/design", (req, res) => {
   const jobId = typeof req.body?.jobId === "string" ? req.body.jobId.trim() : "";
   if (jobId) {
     const job = readJob(jobId);
-    res.status(job.status).json(job.body);
+    sendDesign(res, job.status, job.body as Record<string, unknown>);
     return;
   }
   rateLimit(req, res, () => {
     const prompt = cleanPrompt(req.body?.prompt);
     if (!prompt) {
-      res.status(400).json({ error: "Describe the piece you want, then press Design." });
+      sendDesign(res, 400, { error: "Describe the piece you want, then press Design." });
       return;
     }
     if (!modelConfigured()) {
       const missing = keyMissingError();
-      res.status(missing.status).json({ error: missing.message, code: missing.code });
+      sendDesign(res, missing.status, { error: missing.message, code: missing.code });
       return;
     }
     const id = beginDesignJob(prompt, quantityOf(req.body?.quantity));
-    res.status(202).json({ jobId: id, status: "pending" });
+    sendDesign(res, 202, { jobId: id, status: "pending" });
   });
 });
 

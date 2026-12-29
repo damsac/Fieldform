@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import Studio from "./Studio";
 import { readDesignResult, type ApiDesign } from "./designGuard";
-import { readDesignPayload } from "./designResponse";
+import { designFailureNotice, readDesignPayload } from "./designResponse";
 import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
 import type { ColorSpec, MaterialId } from "./engine/types";
 import { errorText, textOf } from "./text";
@@ -58,7 +58,13 @@ async function waitForJob(jobId: string): Promise<unknown> {
     });
     const payload = (await readDesignPayload(response)) as { status?: string; result?: unknown };
     if (!response.ok || isFailurePayload(payload)) {
-      throw new Error(errorText(payload, "The design server returned HTTP " + response.status + " without a design result."));
+      throw new Error(
+        designFailureNotice(
+          payload,
+          "The design server returned HTTP " + response.status + " without a design result.",
+          errorText,
+        ),
+      );
     }
     if (payload.status === "done" && payload.result) return payload.result;
     if (payload.status !== "pending") {
@@ -115,7 +121,13 @@ export default function App() {
       });
       const started = (await readDesignPayload(response)) as { jobId?: string };
       if (!response.ok || isFailurePayload(started)) {
-        setNotice(errorText(started, "The design server returned HTTP " + response.status + " without a design result."));
+        setNotice(
+          designFailureNotice(
+            started,
+            "The design server returned HTTP " + response.status + " without a design result.",
+            errorText,
+          ),
+        );
         return;
       }
       if (started.jobId) {

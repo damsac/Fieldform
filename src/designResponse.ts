@@ -70,6 +70,38 @@ function parseJsonBody(raw: string): unknown | undefined {
   return undefined;
 }
 
+export function timingNotice(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "";
+  const record = payload as Record<string, unknown>;
+  const source =
+    record.timing && typeof record.timing === "object"
+      ? (record.timing as Record<string, unknown>)
+      : record.result && typeof record.result === "object" && (record.result as Record<string, unknown>).timing
+        ? ((record.result as Record<string, unknown>).timing as Record<string, unknown>)
+        : null;
+  if (!source) return "";
+  const claudeMs = Number(source.claudeMs);
+  const geometryMs = Number(source.geometryMs);
+  const responseBytes = Number(source.responseBytes);
+  if (![claudeMs, geometryMs, responseBytes].every((value) => Number.isFinite(value))) return "";
+  return (
+    "Timing: Claude " +
+    Math.round(claudeMs) +
+    " ms, geometry " +
+    Math.round(geometryMs) +
+    " ms, response " +
+    Math.round(responseBytes) +
+    " bytes."
+  );
+}
+
+export function designFailureNotice(payload: unknown, fallback: string, errorText: (payload: unknown, fallback: string) => string): string {
+  const text = errorText(payload, fallback);
+  const timing = timingNotice(payload);
+  if (!timing || text.includes(timing)) return text;
+  return text + " " + timing;
+}
+
 export async function readDesignPayload(response: Response): Promise<unknown> {
   const raw = await response.text();
   const contentType = response.headers.get("content-type");
