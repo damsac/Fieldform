@@ -95,7 +95,10 @@ export function responseTooLargeError(bytes: number, limit: number): DesignError
   );
 }
 
-export function timeoutError(message = "The design request timed out."): DesignError {
+export const DESIGN_TIMEOUT_MESSAGE =
+  "The design took too long. Try again, or describe a simpler version of the same piece.";
+
+export function timeoutError(message = DESIGN_TIMEOUT_MESSAGE): DesignError {
   return new DesignError("TIMEOUT", message, 504);
 }
 
@@ -115,8 +118,8 @@ export function publicDesignError(
       },
     };
   }
-  if (error instanceof Error && (error.name === "AbortError" || /timed out|aborted|ran out of time/i.test(error.message))) {
-    const timeout = timeoutError(error.message.includes("ran out of time") ? error.message : undefined);
+  if (error instanceof Error && (error.name === "AbortError" || /timed out|aborted|ran out of time|took too long/i.test(error.message))) {
+    const timeout = timeoutError();
     return { status: timeout.status, body: { error: timeout.message, code: timeout.code, timing: used } };
   }
   const fallback = geometryBuildFailedError();

@@ -1,3 +1,4 @@
+import { expandCompactRecipe } from "./compact.js";
 import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId } from "./materials.js";
 import { textOf } from "../text.js";
 import type {
@@ -319,7 +320,8 @@ export function validateRecipe(raw: unknown, sourcePrompt: string): GeometryReci
   if (!raw || typeof raw !== "object") {
     throw new Error("The model did not return a geometry recipe.");
   }
-  const obj = raw as Record<string, unknown>;
+  const expanded = expandCompactRecipe(raw);
+  const obj = (expanded && typeof expanded === "object" ? expanded : raw) as Record<string, unknown>;
   const recipeObj = (obj.recipe && typeof obj.recipe === "object" ? obj.recipe : obj) as Record<string, unknown>;
   const materialGuess =
     typeof recipeObj.material === "string" && isMaterialId(recipeObj.material)

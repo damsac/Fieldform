@@ -15,6 +15,8 @@ test("design failures expose a safe specific reason", () => {
   assert.equal(publicDesignError(claudeResponseInvalidError()).body.code, "CLAUDE_RESPONSE_INVALID");
   assert.equal(publicDesignError(geometryBuildFailedError()).body.code, "GEOMETRY_BUILD_FAILED");
   assert.equal(publicDesignError(timeoutError()).body.code, "TIMEOUT");
+  assert.match(publicDesignError(timeoutError()).body.error, /took too long/);
+  assert.match(publicDesignError(timeoutError()).body.error, /simplify|simpler/);
   assert.equal(typeof publicDesignError(timeoutError()).body.timing.claudeMs, "number");
   assert.equal(typeof publicDesignError(timeoutError()).body.timing.geometryMs, "number");
   assert.equal(typeof publicDesignError(timeoutError()).body.timing.responseBytes, "number");

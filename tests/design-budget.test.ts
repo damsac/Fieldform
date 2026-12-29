@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { test } from "node:test";
 import { POST as design } from "../api/design";
-import { designFailureNotice } from "../src/designResponse";
+import { designFailureNotice, readDesignPayload } from "../src/designResponse";
 import { errorText } from "../src/text";
 
 const DRAWER_RECIPE = {
@@ -96,7 +96,7 @@ async function postDesign(prompt: string, caller: string): Promise<{ status: num
       body: JSON.stringify({ prompt, quantity: 1 }),
     }),
   );
-  const payload = (await response.json()) as Record<string, unknown>;
+  const payload = (await readDesignPayload(response)) as Record<string, unknown>;
   return { status: response.status, payload };
 }
 
@@ -124,9 +124,9 @@ test("a hanging Claude call stops at the shared Design deadline", async () => {
       const started = Date.now();
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "deadline-hang");
       const elapsed = Date.now() - started;
-      assert.equal(status, 504);
+      assert.equal(status, 200);
       assert.equal(payload.code, "TIMEOUT");
-      assert.match(String(payload.error), /ran out of time|timed out/i);
+      assert.match(String(payload.error), /took too long/i);
       assert.equal(payload.recipe, undefined);
       assert.equal(calls(), 1);
       assert.ok(elapsed < 1200, "deadline should return well before the hanging Claude reply");
@@ -146,7 +146,7 @@ test("an invalid Claude reply is not retried when too little time remains", asyn
     async (_base, calls) => {
       process.env.DESIGN_DEADLINE_MS = "400";
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "deadline-retry");
-      assert.equal(status, 502);
+      assert.equal(status, 200);
       assert.equal(payload.code, "CLAUDE_RESPONSE_INVALID");
       assert.match(String(payload.error), /not enough time left to ask again/);
       assert.equal(calls(), 1);
@@ -167,7 +167,7 @@ test("an invalid Claude reply is retried when enough time remains", async () => 
       res.end(JSON.stringify(claudeText(JSON.stringify(envelope()))));
     },
     async (_base, calls) => {
-      process.env.DESIGN_DEADLINE_MS = "40000";
+      process.env.DESIGN_DEADLINE_MS = "25000";
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "deadline-retry-ok");
       assert.equal(status, 200);
       assert.equal(calls(), 2);
@@ -191,7 +191,7 @@ test("a recipe that is too complex returns JSON and does not substitute a preset
     },
     async () => {
       const { status, payload } = await postDesign("a dense custom rack", "size-complex");
-      assert.equal(status, 422);
+      assert.equal(status, 200);
       assert.equal(payload.code, "GEOMETRY_TOO_COMPLEX");
       assert.match(String(payload.error), /too complex/);
       assert.match(String(payload.error), /did not substitute a preset/);
@@ -213,7 +213,7 @@ test("a mesh over the triangle cap returns JSON and does not substitute a preset
     async () => {
       process.env.DESIGN_MAX_TRIANGLES = "1";
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "size-triangles");
-      assert.equal(status, 422);
+      assert.equal(status, 200);
       assert.equal(payload.code, "GEOMETRY_TOO_LARGE");
       assert.match(String(payload.error), /triangles/);
       assert.match(String(payload.error), /did not substitute a preset/);
@@ -233,7 +233,7 @@ test("a Design response over the byte cap returns JSON and does not substitute a
     async () => {
       process.env.DESIGN_MAX_RESPONSE_BYTES = "500";
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "size-bytes");
-      assert.equal(status, 422);
+      assert.equal(status, 200);
       assert.equal(payload.code, "RESPONSE_TOO_LARGE");
       assert.match(String(payload.error), /bytes/);
       assert.match(String(payload.error), /did not substitute a preset/);
@@ -266,7 +266,7 @@ test("a missing-key Design error includes timing fields", async () => {
   delete process.env.ANTHROPIC_API_KEY;
   try {
     const { status, payload } = await postDesign("a single camp kitchen drawer box", "timing-missing");
-    assert.equal(status, 503);
+    assert.equal(status, 200);
     assert.equal(payload.code, "KEY_MISSING");
     const timing = assertTiming(payload);
     assert.equal(timing.claudeMs, 0);
@@ -276,16 +276,59 @@ test("a missing-key Design error includes timing fields", async () => {
   }
 });
 
+test("a compact Claude recipe still builds the requested piece", async () => {
+  let seen: { stream?: boolean; max_tokens?: number; effort?: string } = {};
+  await withMockClaude(
+    (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(chunk as Buffer));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          stream?: boolean;
+          max_tokens?: number;
+          output_config?: { effort?: string };
+        };
+        seen = { stream: body.stream, max_tokens: body.max_tokens, effort: body.output_config?.effort };
+        res.setHeader("content-type", "text/event-stream");
+        const recipe = {
+          ok: true,
+          note: "",
+          r: {
+            t: "Camp drawer",
+            p: "print",
+            m: "sls_nylon",
+            c: ["Charcoal", "#3A4048"],
+            w: 2,
+            parts: [{ id: "box", n: "Drawer box", solids: [{ o: "box", sz: [120, 80, 40], at: [0, 0, 20] }] }],
+          },
+          c: null,
+        };
+        res.write('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":' + JSON.stringify(JSON.stringify(recipe)) + "}}\n\n");
+        res.write('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+        res.end();
+      });
+    },
+    async () => {
+      const { payload } = await postDesign("a single camp kitchen drawer box", "compact-sse");
+      assert.equal((payload.recipe as { title?: string } | undefined)?.title, "Camp drawer");
+      assert.equal(seen.stream, true);
+      assert.equal(seen.max_tokens, 5000);
+      assert.equal(seen.effort, "low");
+      assertTiming(payload);
+    },
+  );
+});
+
 test("the client failure notice shows Claude, geometry, and response timing", () => {
   const notice = designFailureNotice(
     {
-      error: "The design request ran out of time before Claude could finish.",
+      error: "The design took too long. Try again, or describe a simpler version of the same piece.",
       code: "TIMEOUT",
       timing: { claudeMs: 40120, geometryMs: 0, responseBytes: 214 },
     },
     "Design failed.",
     errorText,
   );
-  assert.match(notice, /ran out of time/);
+  assert.match(notice, /took too long/);
   assert.match(notice, /Timing: Claude 40120 ms, geometry 0 ms, response 214 bytes\./);
 });

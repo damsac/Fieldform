@@ -34,6 +34,8 @@ export ANTHROPIC_API_KEY=your_key_here
 
 `ANTHROPIC_API_KEY` is a Claude API key from the [Claude Console](https://console.anthropic.com). The default model is `claude-sonnet-5-6`. Optional override: `ANTHROPIC_MODEL`.
 
+A Design request stops at 25 seconds and returns JSON if Claude or geometry runs long. Open the page with `?diag=1` to run Ping, Geometry, Claude, and Slow. Slow streams for 45 seconds so the host time limit can be checked.
+
 If `ANTHROPIC_API_KEY` is missing, Fieldform does **not** fall back to presets. The page says that design is unavailable right now.
 
 ## What you can do

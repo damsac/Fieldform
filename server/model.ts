@@ -1,18 +1,19 @@
 import { DESIGN_SYSTEM_PROMPT, EDIT_SYSTEM_PROMPT } from "./prompt.js";
 import { DESIGN_JSON_SCHEMA } from "./schema.js";
+import { expandCompactEnvelope } from "../src/engine/compact.js";
 import { validateRecipe } from "../src/engine/validate.js";
 import type { GeometryRecipe } from "../src/engine/types.js";
 import {
   claudeRejectedError,
   claudeResponseInvalidError,
   DesignError,
+  DESIGN_TIMEOUT_MESSAGE,
   keyMissingError,
   timeoutError,
 } from "./errors.js";
 import { textOf } from "../src/text.js";
-import { DESIGN_DEADLINE_MS, minClaudeRetryMs, type DesignClock } from "./budget.js";
+import { DESIGN_DEADLINE_MS, DESIGN_EFFORT, DESIGN_MAX_TOKENS, minClaudeRetryMs, type DesignClock } from "./budget.js";
 
-const MODEL_ID = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
 const API_VERSION = process.env.ANTHROPIC_VERSION || "2023-06-01";
 
 export function modelConfigured(): boolean {
@@ -21,6 +22,10 @@ export function modelConfigured(): boolean {
 
 function apiBase(): string {
   return process.env.ANTHROPIC_API_BASE || "https://api.anthropic.com";
+}
+
+export function designModelId(): string {
+  return process.env.ANTHROPIC_MODEL || "claude-sonnet-5-6";
 }
 
 interface ModelEnvelope {
@@ -57,26 +62,71 @@ function textFromContent(content: unknown): string {
 function callBudgetMs(clock?: DesignClock): number {
   if (!clock) return DESIGN_DEADLINE_MS;
   const remaining = clock.remaining();
-  if (remaining < 50) {
-    throw timeoutError("The design request ran out of time before Claude could finish.");
-  }
+  if (remaining < 50) throw timeoutError();
   return remaining;
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || /aborted/i.test(error.message));
+}
+
+async function readClaudeText(response: Response): Promise<string> {
+  const contentType = response.headers.get("content-type") || "";
+  if (!/event-stream/i.test(contentType)) {
+    let payload: { content?: unknown };
+    try {
+      payload = (await response.json()) as { content?: unknown };
+    } catch {
+      throw claudeResponseInvalidError();
+    }
+    return textFromContent(payload.content);
+  }
+  if (!response.body) throw claudeResponseInvalidError();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      const data = trimmed.slice(5).trim();
+      if (!data || data === "[DONE]") continue;
+      let event: { type?: string; delta?: { type?: string; text?: string }; error?: { message?: string } };
+      try {
+        event = JSON.parse(data) as typeof event;
+      } catch {
+        continue;
+      }
+      if (event.type === "error") throw claudeRejectedError(response.status || 502);
+      if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && event.delta.text) {
+        text += event.delta.text;
+      }
+    }
+  }
+  return text.trim();
 }
 
 async function requestModel(
   system: string,
   user: string,
   structured: boolean,
-  clock?: DesignClock,
-  maxTokens = 12000,
-): Promise<Response> {
+  clock: DesignClock | undefined,
+  maxTokens: number,
+  stream: boolean,
+): Promise<string> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw keyMissingError();
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), callBudgetMs(clock));
   try {
-    return await fetch(apiBase() + "/v1/messages", {
+    const response = await fetch(apiBase() + "/v1/messages", {
       method: "POST",
       headers: {
         "x-api-key": key,
@@ -84,28 +134,36 @@ async function requestModel(
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: MODEL_ID,
+        model: designModelId(),
         max_tokens: maxTokens,
         system,
         messages: [{ role: "user", content: user }],
-        ...(structured
-          ? {
-              output_config: {
+        stream,
+        output_config: {
+          effort: DESIGN_EFFORT,
+          ...(structured
+            ? {
                 format: {
                   type: "json_schema",
                   schema: DESIGN_JSON_SCHEMA,
                 },
-              },
-            }
-          : {}),
+              }
+            : {}),
+        },
       }),
       signal: controller.signal,
     });
+    if (!response.ok) {
+      const error = claudeRejectedError(response.status);
+      (error as DesignError & { retryable?: boolean }).retryable = response.status === 400;
+      throw error;
+    }
+    const content = await readClaudeText(response);
+    if (!content) throw claudeResponseInvalidError();
+    return content;
   } catch (error) {
     if (error instanceof DesignError) throw error;
-    if (error instanceof Error && (error.name === "AbortError" || /aborted/i.test(error.message))) {
-      throw timeoutError("The design request ran out of time before Claude could finish.");
-    }
+    if (isAbort(error)) throw timeoutError();
     throw claudeRejectedError(0);
   } finally {
     clearTimeout(timer);
@@ -113,8 +171,10 @@ async function requestModel(
 }
 
 async function complete(system: string, user: string, clock?: DesignClock): Promise<string> {
-  let response = await requestModel(system, user, true, clock);
-  if (response.status === 400) {
+  try {
+    return await requestModel(system, user, true, clock, DESIGN_MAX_TOKENS, true);
+  } catch (error) {
+    if (!(error instanceof DesignError) || error.code !== "CLAUDE_REJECTED" || error.httpStatus !== 400) throw error;
     if (clock && clock.remaining() < minClaudeRetryMs()) {
       throw claudeRejectedError(
         400,
@@ -122,33 +182,21 @@ async function complete(system: string, user: string, clock?: DesignClock): Prom
       );
     }
     console.error("Claude structured output was rejected with HTTP 400; retrying as plain JSON.");
-    response = await requestModel(
+    return await requestModel(
       system + "\nReturn only one JSON object. Do not wrap it in markdown.",
       user,
       false,
       clock,
+      DESIGN_MAX_TOKENS,
+      true,
     );
   }
-  if (!response.ok) {
-    console.error("Claude request failed with HTTP " + response.status);
-    throw claudeRejectedError(response.status);
-  }
-  let payload: { content?: unknown };
-  try {
-    payload = (await response.json()) as { content?: unknown };
-  } catch {
-    throw claudeResponseInvalidError();
-  }
-  const content = textFromContent(payload.content);
-  if (!content) throw claudeResponseInvalidError();
-  return content;
 }
 
 function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
   try {
-    const obj = (raw ?? {}) as Record<string, unknown>;
-    const recipeSource = obj.recipe ?? obj;
-    const recipe = validateRecipe(recipeSource, sourcePrompt);
+    const obj = expandCompactEnvelope(raw);
+    const recipe = validateRecipe(obj.recipe, sourcePrompt);
     let closest: GeometryRecipe | null = null;
     if (obj.closestBuildable) {
       try {
@@ -169,22 +217,42 @@ function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
   }
 }
 
-export function designModelId(): string {
-  return MODEL_ID;
-}
-
 export async function pingClaude(clock?: DesignClock): Promise<{ httpStatus: number; text: string }> {
-  const response = await requestModel("Reply with the single word ok.", "ping", false, clock, 16);
-  if (!response.ok) {
-    throw claudeRejectedError(response.status);
-  }
-  let payload: { content?: unknown };
+  const key = process.env.ANTHROPIC_API_KEY?.trim();
+  if (!key) throw keyMissingError();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), callBudgetMs(clock));
   try {
-    payload = (await response.json()) as { content?: unknown };
-  } catch {
-    throw claudeResponseInvalidError();
+    const response = await fetch(apiBase() + "/v1/messages", {
+      method: "POST",
+      headers: {
+        "x-api-key": key,
+        "anthropic-version": API_VERSION,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: designModelId(),
+        max_tokens: 16,
+        system: "Reply with the single word ok.",
+        messages: [{ role: "user", content: "ping" }],
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw claudeRejectedError(response.status);
+    let payload: { content?: unknown };
+    try {
+      payload = (await response.json()) as { content?: unknown };
+    } catch {
+      throw claudeResponseInvalidError();
+    }
+    return { httpStatus: response.status, text: textFromContent(payload.content).slice(0, 80) };
+  } catch (error) {
+    if (error instanceof DesignError) throw error;
+    if (isAbort(error)) throw timeoutError();
+    throw claudeRejectedError(0);
+  } finally {
+    clearTimeout(timer);
   }
-  return { httpStatus: response.status, text: textFromContent(payload.content).slice(0, 80) };
 }
 
 export async function designFromPrompt(prompt: string, clock?: DesignClock): Promise<ModelEnvelope> {
@@ -230,3 +298,5 @@ export async function reviseDesign(
   const text = await complete(EDIT_SYSTEM_PROMPT + "\n\n" + DESIGN_SYSTEM_PROMPT, user);
   return parseEnvelope(extractJson(text), recipe.sourcePrompt);
 }
+
+export { DESIGN_TIMEOUT_MESSAGE };

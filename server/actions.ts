@@ -5,6 +5,7 @@ import { validateRecipe } from "../src/engine/validate.js";
 import type { GeometryRecipe } from "../src/engine/types.js";
 import {
   DesignError,
+  DESIGN_TIMEOUT_MESSAGE,
   emptyTiming,
   geometryBuildFailedError,
   keyMissingError,
@@ -99,8 +100,8 @@ function attachTiming(error: unknown, clock: DesignClock): never {
     error.timing = clock.snapshot();
     throw error;
   }
-  if (error instanceof Error && (error.name === "AbortError" || /timed out|aborted|ran out of time/i.test(error.message))) {
-    const timeout = timeoutError(error.message.includes("ran out of time") ? error.message : "The design request timed out.");
+  if (error instanceof Error && (error.name === "AbortError" || /timed out|aborted|ran out of time|took too long/i.test(error.message))) {
+    const timeout = timeoutError(DESIGN_TIMEOUT_MESSAGE);
     timeout.timing = clock.snapshot();
     throw timeout;
   }
@@ -132,7 +133,7 @@ export async function runDesignJob(prompt: string, quantity: 1 | 5 | 25, clock =
     attachTiming(error, clock);
   }
   if (clock.remaining() < MIN_GEOMETRY_MS) {
-    const timeout = timeoutError("Claude finished, but there was not enough time left to build the geometry.");
+    const timeout = timeoutError(DESIGN_TIMEOUT_MESSAGE);
     timeout.timing = clock.snapshot();
     throw timeout;
   }
@@ -143,14 +144,14 @@ export async function runDesignJob(prompt: string, quantity: 1 | 5 | 25, clock =
     result = await withinDeadline(
       clock,
       realizeRecipe(recipe, quantity, true),
-      "The design request ran out of time while building the geometry.",
+      DESIGN_TIMEOUT_MESSAGE,
     );
     assertMeshFits(result.mesh.triangles.length);
   } catch (error) {
     clock.geometryMs += Date.now() - geometryStarted;
     console.error(error instanceof Error ? error.message : "Geometry build failed.");
     if (error instanceof DesignError) attachTiming(error, clock);
-    if (error instanceof Error && /ran out of time/i.test(error.message)) attachTiming(error, clock);
+    if (error instanceof Error && /ran out of time|took too long/i.test(error.message)) attachTiming(error, clock);
     attachTiming(geometryBuildFailedError(), clock);
   }
   clock.geometryMs += Date.now() - geometryStarted;

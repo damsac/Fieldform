@@ -1,10 +1,10 @@
 import { realizeRecipe } from "../src/engine/design.js";
 import { validateRecipe } from "../src/engine/validate.js";
-import { createDesignClock, type DesignClock } from "./budget.js";
+import { createDesignClock, slowDiagnosticMs, type DesignClock } from "./budget.js";
 import { keyMissingError, publicDesignError, type DesignTiming } from "./errors.js";
 import { designModelId, modelConfigured, pingClaude } from "./model.js";
 
-export type DiagnosticKind = "ping" | "geometry" | "claude";
+export type DiagnosticKind = "ping" | "geometry" | "claude" | "slow";
 
 const DIAGNOSTIC_RECIPE = {
   version: 1,
@@ -24,7 +24,7 @@ const DIAGNOSTIC_RECIPE = {
 };
 
 export function diagnosticKind(value: unknown): DiagnosticKind | null {
-  return value === "ping" || value === "geometry" || value === "claude" ? value : null;
+  return value === "ping" || value === "geometry" || value === "claude" || value === "slow" ? value : null;
 }
 
 function timed(body: Record<string, unknown>, timing: DesignTiming): { status: number; body: Record<string, unknown> } {
@@ -37,6 +37,12 @@ export async function runDiagnostic(kind: DiagnosticKind, clock: DesignClock = c
 }> {
   if (kind === "ping") {
     return timed({ diagnostic: "ping", ok: true }, clock.snapshot());
+  }
+
+  if (kind === "slow") {
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, slowDiagnosticMs()));
+    return timed({ diagnostic: "slow", ok: true, streamedMs: Date.now() - started }, clock.snapshot());
   }
 
   if (kind === "geometry") {

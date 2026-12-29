@@ -56,7 +56,21 @@ function parseJsonBody(raw: string): unknown | undefined {
   try {
     return JSON.parse(trimmed);
   } catch {
-    // Fall through to the brace slice used for JSON wrapped in extra text.
+    // Fall through to NDJSON lines, then the brace slice used for JSON wrapped in extra text.
+  }
+  const lines = trimmed.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length > 1) {
+    let last: unknown;
+    for (const line of lines) {
+      try {
+        const parsed = JSON.parse(line) as unknown;
+        if (parsed && typeof parsed === "object" && (parsed as { keepalive?: unknown }).keepalive === true) continue;
+        last = parsed;
+      } catch {
+        // Ignore a partial keepalive line.
+      }
+    }
+    if (last !== undefined) return last;
   }
   const start = trimmed.indexOf("{");
   const end = trimmed.lastIndexOf("}");
@@ -130,6 +144,7 @@ export function diagnosticNotice(payload: unknown, elapsedMs: number): string {
     const bits = ["Diagnostic " + kind + " returned JSON."];
     if (kind === "geometry" && typeof record.triangles === "number") bits.push(record.triangles + " triangles.");
     if (kind === "claude" && typeof record.reply === "string" && record.reply) bits.push("Claude replied: " + record.reply);
+    if (kind === "slow" && typeof record.streamedMs === "number") bits.push("Streamed for " + Math.round(record.streamedMs) + " ms.");
     const timing = timingNotice(payload);
     if (timing) bits.push(timing);
     return withElapsed(bits.join(" "), elapsedMs);

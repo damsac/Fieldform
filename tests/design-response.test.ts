@@ -38,6 +38,16 @@ test("the HTML title is read in full, including an escaped apostrophe", () => {
   );
 });
 
+test("NDJSON Design bodies use the final JSON line and ignore keepalives", async () => {
+  const response = new Response(
+    '{"keepalive":true}\n{"keepalive":true}\n{"error":"The design took too long. Try again, or describe a simpler version of the same piece.","code":"TIMEOUT"}\n',
+    { status: 200, headers: { "content-type": "application/x-ndjson; charset=utf-8" } },
+  );
+  const payload = (await readDesignPayload(response)) as { code?: string; keepalive?: boolean };
+  assert.equal(payload.code, "TIMEOUT");
+  assert.equal(payload.keepalive, undefined);
+});
+
 test("JSON Design bodies still parse", async () => {
   const response = new Response(JSON.stringify({ error: "Design cannot run because the design service is not configured.", code: "KEY_MISSING" }), {
     status: 503,

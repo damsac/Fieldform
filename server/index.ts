@@ -16,6 +16,7 @@ import {
 import { emptyTiming, keyMissingError } from "./errors.js";
 import { modelConfigured } from "./model.js";
 import { stampResponseBytes } from "./budget.js";
+import { NDJSON_CONTENT_TYPE } from "./stream.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -57,6 +58,25 @@ function sendDesign(res: express.Response, status: number, body: Record<string, 
 app.post("/api/design", (req, res) => {
   const diagnostic = typeof req.body?.diagnostic === "string" ? req.body.diagnostic.trim() : "";
   if (diagnostic) {
+    if (diagnostic === "slow") {
+      res.status(200);
+      res.setHeader("content-type", NDJSON_CONTENT_TYPE);
+      res.setHeader("cache-control", "no-store");
+      res.write(JSON.stringify({ keepalive: true }) + "\n");
+      const timer = setInterval(() => {
+        res.write(JSON.stringify({ keepalive: true }) + "\n");
+      }, 2000);
+      void fulfillDesign(req.body, clientIp(req))
+        .then((result) => {
+          const body = result.body && typeof result.body === "object" ? result.body : { error: "Diagnostic failed." };
+          res.end(JSON.stringify(stampResponseBytes(body)) + "\n");
+        })
+        .catch(() => {
+          res.end(JSON.stringify({ error: "Diagnostic failed.", diagnostic: "slow" }) + "\n");
+        })
+        .finally(() => clearInterval(timer));
+      return;
+    }
     void fulfillDesign(req.body, clientIp(req)).then((result) => {
       sendDesign(res, result.status, (result.body && typeof result.body === "object" ? result.body : { error: "Diagnostic failed." }) as Record<string, unknown>);
     });

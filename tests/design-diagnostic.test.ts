@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { POST as design } from "../api/design";
-import { diagnosticNotice, elapsedNotice, withElapsed } from "../src/designResponse";
+import { diagnosticNotice, elapsedNotice, readDesignPayload, withElapsed } from "../src/designResponse";
 
 async function post(body: unknown): Promise<{ status: number; payload: Record<string, unknown> }> {
   const response = await design(
@@ -12,7 +12,7 @@ async function post(body: unknown): Promise<{ status: number; payload: Record<st
       body: JSON.stringify(body),
     }),
   );
-  return { status: response.status, payload: (await response.json()) as Record<string, unknown> };
+  return { status: response.status, payload: (await readDesignPayload(response)) as Record<string, unknown> };
 }
 
 test("diagnostic ping returns JSON immediately without Claude or geometry", async () => {
@@ -53,7 +53,7 @@ test("diagnostic claude reports a missing key without designing a piece", async 
   delete process.env.ANTHROPIC_API_KEY;
   try {
     const { status, payload } = await post({ diagnostic: "claude" });
-    assert.equal(status, 503);
+    assert.equal(status, 200);
     assert.equal(payload.code, "KEY_MISSING");
     assert.equal(payload.diagnostic, "claude");
     assert.equal(payload.recipe, undefined);
@@ -101,12 +101,40 @@ test("diagnostic claude makes a tiny Claude call and reports milliseconds", asyn
   }
 });
 
+test("diagnostic slow streams keepalives and then JSON", async () => {
+  const previous = process.env.DESIGN_SLOW_MS;
+  process.env.DESIGN_SLOW_MS = "300";
+  try {
+    const started = Date.now();
+    const response = await design(
+      new Request("http://fieldform.local/api/design", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ diagnostic: "slow" }),
+      }),
+    );
+    const raw = await response.text();
+    const elapsed = Date.now() - started;
+    assert.match(response.headers.get("content-type") || "", /ndjson/);
+    assert.match(raw, /"keepalive":true/);
+    const payload = (await readDesignPayload(new Response(raw, { headers: response.headers }))) as Record<string, unknown>;
+    assert.equal(payload.diagnostic, "slow");
+    assert.equal(payload.ok, true);
+    assert.ok(Number(payload.streamedMs) >= 250);
+    assert.ok(elapsed >= 250);
+    assert.equal(payload.recipe, undefined);
+  } finally {
+    if (previous === undefined) delete process.env.DESIGN_SLOW_MS;
+    else process.env.DESIGN_SLOW_MS = previous;
+  }
+});
+
 test("a custom prompt still requires the model and is not treated as a diagnostic", async () => {
   const previous = process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   try {
     const { status, payload } = await post({ prompt: "a low cargo rack for a small SUV roof", quantity: 1 });
-    assert.equal(status, 503);
+    assert.equal(status, 200);
     assert.equal(payload.code, "KEY_MISSING");
     assert.equal(payload.diagnostic, undefined);
   } finally {
@@ -127,6 +155,10 @@ test("non-JSON Design notices include the client elapsed time", () => {
   assert.match(
     diagnosticNotice({ diagnostic: "ping", ok: true, timing: { claudeMs: 0, geometryMs: 0, responseBytes: 80 } }, 140),
     /Diagnostic ping returned JSON\..*After 0\.1 s\./,
+  );
+  assert.match(
+    diagnosticNotice({ diagnostic: "slow", ok: true, streamedMs: 45012, timing: { claudeMs: 0, geometryMs: 0, responseBytes: 90 } }, 45100),
+    /Diagnostic slow returned JSON\..*Streamed for 45012 ms\..*After 45\.1 s\./,
   );
   assert.match(
     diagnosticNotice(

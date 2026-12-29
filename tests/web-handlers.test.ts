@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { POST as design } from "../api/design";
 import { POST as rebuild } from "../api/rebuild";
+import { readDesignPayload } from "../src/designResponse";
 
 test("published design function returns the missing-key JSON", async () => {
   const previous = process.env.ANTHROPIC_API_KEY;
@@ -14,8 +15,9 @@ test("published design function returns the missing-key JSON", async () => {
         body: JSON.stringify({ prompt: "a single camp kitchen drawer box", quantity: 1 }),
       }),
     );
-    const payload = (await response.json()) as { error?: string; code?: string };
-    assert.equal(response.status, 503);
+    const payload = (await readDesignPayload(response)) as { error?: string; code?: string };
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") || "", /ndjson/);
     assert.equal(payload.code, "KEY_MISSING");
     assert.match(payload.error || "", /not configured/);
   } finally {
@@ -86,7 +88,9 @@ test("node loads the compiled published design function and returns JSON", async
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ prompt: "a fold-flat titanium windscreen for a backpacking stove", quantity: 1 }),
       }));
-      const designBody = await designed.json();
+      const designText = await designed.text();
+      const designLines = designText.trim().split(/\\n+/).map((line) => line.trim()).filter(Boolean);
+      const designBody = JSON.parse(designLines[designLines.length - 1]);
       const rebuilt = await rebuild.POST(new Request("http://fieldform.local/api/rebuild", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -126,7 +130,7 @@ test("node loads the compiled published design function and returns JSON", async
       rebuildStatus: number;
       triangles: number;
     };
-    assert.equal(result.designStatus, 503);
+    assert.equal(result.designStatus, 200);
     assert.equal(result.designCode, "KEY_MISSING");
     assert.equal(result.rebuildStatus, 200);
     assert.ok(result.triangles > 0);

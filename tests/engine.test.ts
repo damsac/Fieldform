@@ -176,3 +176,21 @@ test("oversize nylon design is scaled as the same piece", async () => {
   assert.ok(Math.max(result.dimensionsMm.length, result.dimensionsMm.width, result.dimensionsMm.height) <= 320);
   assert.ok(result.manufacturing.adjustments.length > 0);
 });
+
+test("a compact recipe with short keys validates as the same piece", () => {
+  const recipe = validateRecipe(
+    {
+      t: "Camp drawer",
+      p: "print",
+      m: "sls_nylon",
+      c: ["Charcoal", "#3A4048"],
+      w: 2,
+      parts: [{ id: "box", n: "Drawer box", solids: [{ o: "box", sz: [120, 80, 40], at: [0, 0, 20] }] }],
+    },
+    "a single camp kitchen drawer box",
+  );
+  assert.equal(recipe.title, "Camp drawer");
+  assert.equal(recipe.parts[0]?.name, "Drawer box");
+  assert.equal(recipe.parts[0]?.solids[0]?.op, "box");
+  assert.equal(recipe.color.hex, "#3A4048");
+});

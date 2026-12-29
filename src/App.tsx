@@ -120,7 +120,7 @@ export default function App() {
     try {
       const response = await fetch("/api/design", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson, application/json" },
         body: JSON.stringify({ prompt: request, quantity }),
       });
       const started = (await readDesignPayload(response)) as { jobId?: string };
@@ -153,7 +153,7 @@ export default function App() {
     }
   };
 
-  const runDiagnostic = async (kind: "ping" | "geometry" | "claude") => {
+  const runDiagnostic = async (kind: "ping" | "geometry" | "claude" | "slow") => {
     if (busy) return;
     setBusy(true);
     setNotice("");
@@ -161,7 +161,7 @@ export default function App() {
     try {
       const response = await fetch("/api/design", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson, application/json" },
         body: JSON.stringify({ diagnostic: kind }),
       });
       const payload = await readDesignPayload(response);
@@ -331,6 +331,9 @@ export default function App() {
             </button>
             <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("claude")}>
               Claude
+            </button>
+            <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("slow")}>
+              Slow
             </button>
           </div>
         )}
