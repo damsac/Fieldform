@@ -1,5 +1,5 @@
-import { slugify } from "./validate";
-import type { BuiltMesh, GeometryRecipe, Triangle, Vec2, Vec3 } from "./types";
+import { slugify } from "./validate.js";
+import type { BuiltMesh, GeometryRecipe, Triangle, Vec2, Vec3 } from "./types.js";
 
 function r3(n: number): number {
   return Math.round(n * 1000) / 1000;

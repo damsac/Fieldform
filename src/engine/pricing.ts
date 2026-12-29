@@ -1,5 +1,5 @@
-import { MATERIAL_MAP } from "./materials";
-import type { GeometryRecipe, Quote } from "./types";
+import { MATERIAL_MAP } from "./materials.js";
+import type { GeometryRecipe, Quote } from "./types.js";
 
 export function quoteDesign(recipe: GeometryRecipe, volumeMm3: number, quantity: 1 | 5 | 25): Quote {
   const material = MATERIAL_MAP[recipe.material];

@@ -1,4 +1,4 @@
-import type { ColorSpec, MaterialId, ProcessId } from "./types";
+import type { ColorSpec, MaterialId, ProcessId } from "./types.js";
 
 export interface MaterialSpec {
   id: MaterialId;
@@ -252,11 +252,41 @@ export const MATERIAL_MAP: Record<MaterialId, MaterialSpec> = MATERIALS.reduce(
 );
 
 export function isMaterialId(value: string): value is MaterialId {
-  return value in MATERIAL_MAP;
+  return Object.hasOwn(MATERIAL_MAP, value);
 }
 
 export function materialsForProcess(process: ProcessId): MaterialSpec[] {
   return MATERIALS.filter((material) => material.processes.includes(process));
+}
+
+export type MaterialFamily = "print" | "metal" | "wood" | "mold" | "sew";
+
+export function materialFamily(id: MaterialId): MaterialFamily {
+  if (id === "alu_5052" || id === "ti_gr5") return "metal";
+  if (id === "sls_nylon" || id === "tpu") return "print";
+  if (id === "birch_plywood") return "wood";
+  if (id === "hdpe") return "mold";
+  return "sew";
+}
+
+export function materialsForRecipe(recipe: {
+  material: MaterialId;
+  process: ProcessId;
+  materials?: MaterialId[];
+}): MaterialSpec[] {
+  const family = materialFamily(recipe.material);
+  const designed = MATERIAL_MAP[recipe.material];
+  const compatible = MATERIALS.filter((material) => {
+    if (materialFamily(material.id) !== family) return false;
+    if (material.id === recipe.material) return true;
+    return material.processes.some((process) => designed.processes.includes(process) || process === recipe.process);
+  });
+  const requested = (recipe.materials ?? []).filter((id) => compatible.some((material) => material.id === id));
+  if (requested.length === 0) return compatible;
+  const allowed = new Set<MaterialId>(requested);
+  allowed.add(recipe.material);
+  const narrowed = compatible.filter((material) => allowed.has(material.id));
+  return narrowed.length > 0 ? narrowed : compatible;
 }
 
 export function defaultMaterialForProcess(process: ProcessId): MaterialSpec {
@@ -264,5 +294,30 @@ export function defaultMaterialForProcess(process: ProcessId): MaterialSpec {
 }
 
 export function colorsForMaterial(id: MaterialId): ColorSpec[] {
-  return MATERIAL_MAP[id].colors;
+  return MATERIAL_MAP[id]?.colors ?? MATERIAL_MAP.sls_nylon.colors;
+}
+
+const MATERIAL_PHRASES: Record<MaterialId, string[]> = {
+  sls_nylon: ["Matte Nylon", "PA12 nylon", "nylon"],
+  tpu: ["Flexible TPU", "TPU"],
+  alu_5052: ["Brushed Aluminum", "5052 aluminum", "aluminum", "aluminium"],
+  ti_gr5: ["Grade 5 Titanium", "Grade 5 titanium", "titanium"],
+  birch_plywood: ["Baltic Birch", "birch plywood", "birch"],
+  hdpe: ["Rotomolded HDPE", "HDPE"],
+  ultra_200x: ["Ultra 200X"],
+  xpac_vx21: ["X-Pac VX21", "X-Pac"],
+  cordura_1000d: ["1000D Cordura", "Cordura"],
+  waxed_canvas: ["Waxed canvas", "waxed canvas"],
+};
+
+function replacePhrase(text: string, from: string, to: string): string {
+  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(escaped, "gi"), to);
+}
+
+export function retargetMaterialCopy(text: string, fromId: MaterialId, toId: MaterialId): string {
+  if (!text || fromId === toId) return text;
+  const replacement = MATERIAL_MAP[toId]?.name ?? text;
+  const phrases = [...(MATERIAL_PHRASES[fromId] ?? [])].sort((a, b) => b.length - a.length);
+  return phrases.reduce((next, phrase) => replacePhrase(next, phrase, replacement), text);
 }

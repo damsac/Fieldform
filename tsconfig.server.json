@@ -11,5 +11,5 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["server", "src/engine", "src/vite-env.d.ts", "tests"]
+  "include": ["server", "api", "src/engine", "src/text.ts", "src/vite-env.d.ts", "tests"]
 }

@@ -161,6 +161,7 @@ export interface GeometryRecipe {
   sourcePrompt: string;
   process: ProcessId;
   material: MaterialId;
+  materials?: MaterialId[];
   color: ColorSpec;
   wallMm: number;
   parts: RecipePart[];

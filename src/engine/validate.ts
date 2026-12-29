@@ -1,4 +1,6 @@
-import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId } from "./materials";
+import { expandCompactRecipe } from "./compact.js";
+import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId, materialsForRecipe } from "./materials.js";
+import { textOf } from "../text.js";
 import type {
   AdditiveOp,
   Axis,
@@ -12,7 +14,7 @@ import type {
   RecipePart,
   Vec2,
   Vec3,
-} from "./types";
+} from "./types.js";
 
 const PROCESSES: ProcessId[] = ["print", "cnc", "sheet", "mold", "sew"];
 const AXES: Axis[] = ["x", "y", "z"];
@@ -28,10 +30,9 @@ function num(value: unknown, fallback: number, min?: number, max?: number): numb
 }
 
 function str(value: unknown, fallback: string, max = 240): string {
-  if (typeof value !== "string") return fallback;
-  const trimmed = value.trim();
-  if (!trimmed) return fallback;
-  return trimmed.slice(0, max);
+  const text = textOf(value, "").trim();
+  if (!text) return fallback;
+  return text.slice(0, max);
 }
 
 function vec2(value: unknown, fallback: Vec2 = [0, 0]): Vec2 {
@@ -319,7 +320,8 @@ export function validateRecipe(raw: unknown, sourcePrompt: string): GeometryReci
   if (!raw || typeof raw !== "object") {
     throw new Error("The model did not return a geometry recipe.");
   }
-  const obj = raw as Record<string, unknown>;
+  const expanded = expandCompactRecipe(raw);
+  const obj = (expanded && typeof expanded === "object" ? expanded : raw) as Record<string, unknown>;
   const recipeObj = (obj.recipe && typeof obj.recipe === "object" ? obj.recipe : obj) as Record<string, unknown>;
   const materialGuess =
     typeof recipeObj.material === "string" && isMaterialId(recipeObj.material)
@@ -344,13 +346,18 @@ export function validateRecipe(raw: unknown, sourcePrompt: string): GeometryReci
   const highlights = Array.isArray(recipeObj.highlights)
     ? recipeObj.highlights.map((item) => str(item, "", 220)).filter(Boolean).slice(0, 8)
     : [];
+  const requestedMaterials = Array.isArray(recipeObj.materials)
+    ? recipeObj.materials.filter((item): item is MaterialId => typeof item === "string" && isMaterialId(item))
+    : [];
+  const processId = spec.processes.includes(process) ? process : spec.process;
   return {
     version: 1,
     title: str(recipeObj.title, "Custom outdoor piece", 90),
     summary: str(recipeObj.summary, "A custom piece designed from your description.", 280),
     sourcePrompt,
-    process: spec.processes.includes(process) ? process : spec.process,
+    process: processId,
     material,
+    materials: materialsForRecipe({ material, process: processId, materials: requestedMaterials }).map((item) => item.id),
     color: color(recipeObj.color, defaultColor),
     wallMm: num(recipeObj.wallMm, spec.minWallMm, 0.4, 80),
     parts,

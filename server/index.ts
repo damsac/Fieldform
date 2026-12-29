@@ -1,11 +1,22 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { realizeRecipe, publicDesign } from "../src/engine/design";
-import { quoteDesign } from "../src/engine/pricing";
-import { validateRecipe } from "../src/engine/validate";
-import { DESIGN_UNAVAILABLE, designFromPrompt, modelConfigured, ModelUnavailableError, reviseDesign } from "./model";
-import type { GeometryRecipe } from "../src/engine/types";
+import { quoteDesign } from "../src/engine/pricing.js";
+import { validateRecipe } from "../src/engine/validate.js";
+import {
+  beginDesignJob,
+  beginReviseJob,
+  cleanPrompt,
+  fulfillDesign,
+  fulfillRebuild,
+  healthBody,
+  quantityOf,
+  readJob,
+} from "./actions.js";
+import { emptyTiming, keyMissingError } from "./errors.js";
+import { modelConfigured } from "./model.js";
+import { stampResponseBytes } from "./budget.js";
+import { NDJSON_CONTENT_TYPE } from "./stream.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -24,9 +35,9 @@ function clientIp(req: express.Request): string {
 function rateLimit(req: express.Request, res: express.Response, next: express.NextFunction): void {
   const ip = clientIp(req);
   const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
+  const recent = (hits.get(ip) ?? []).filter((stamp) => now - stamp < WINDOW_MS);
   if (recent.length >= MAX_PER_WINDOW) {
-    res.status(429).json({ error: "Too many design requests. Wait a few minutes and try again." });
+    res.status(429).json(stampResponseBytes({ error: "Too many design requests. Wait a few minutes and try again.", timing: emptyTiming() }));
     return;
   }
   recent.push(now);
@@ -34,125 +45,94 @@ function rateLimit(req: express.Request, res: express.Response, next: express.Ne
   next();
 }
 
-function quantityOf(value: unknown): 1 | 5 | 25 {
-  return value === 5 || value === 25 ? value : 1;
-}
-
-function cleanPrompt(value: unknown): string {
-  if (typeof value !== "string") return "";
-  return value.trim().slice(0, 2000);
-}
-
 app.get("/api/health", (_req, res) => {
-  res.json({
-    ok: true,
-    modelConfigured: modelConfigured(),
+  const health = healthBody();
+  res.status(health.status).json(health.body);
+});
+
+function sendDesign(res: express.Response, status: number, body: Record<string, unknown>): void {
+  const timed = body.timing ? body : { ...body, timing: emptyTiming() };
+  res.status(status).json(stampResponseBytes(timed));
+}
+
+app.post("/api/design", (req, res) => {
+  const diagnostic = typeof req.body?.diagnostic === "string" ? req.body.diagnostic.trim() : "";
+  if (diagnostic) {
+    if (diagnostic === "slow") {
+      res.status(200);
+      res.setHeader("content-type", NDJSON_CONTENT_TYPE);
+      res.setHeader("cache-control", "no-store");
+      res.write(JSON.stringify({ keepalive: true }) + "\n");
+      const timer = setInterval(() => {
+        res.write(JSON.stringify({ keepalive: true }) + "\n");
+      }, 2000);
+      void fulfillDesign(req.body, clientIp(req))
+        .then((result) => {
+          const body = result.body && typeof result.body === "object" ? result.body : { error: "Diagnostic failed." };
+          res.end(JSON.stringify(stampResponseBytes(body)) + "\n");
+        })
+        .catch(() => {
+          res.end(JSON.stringify({ error: "Diagnostic failed.", diagnostic: "slow" }) + "\n");
+        })
+        .finally(() => clearInterval(timer));
+      return;
+    }
+    void fulfillDesign(req.body, clientIp(req)).then((result) => {
+      sendDesign(res, result.status, (result.body && typeof result.body === "object" ? result.body : { error: "Diagnostic failed." }) as Record<string, unknown>);
+    });
+    return;
+  }
+  const jobId = typeof req.body?.jobId === "string" ? req.body.jobId.trim() : "";
+  if (jobId) {
+    const job = readJob(jobId);
+    sendDesign(res, job.status, job.body as Record<string, unknown>);
+    return;
+  }
+  rateLimit(req, res, () => {
+    const prompt = cleanPrompt(req.body?.prompt);
+    if (!prompt) {
+      sendDesign(res, 400, { error: "Describe the piece you want, then press Design." });
+      return;
+    }
+    if (!modelConfigured()) {
+      const missing = keyMissingError();
+      sendDesign(res, missing.status, { error: missing.message, code: missing.code });
+      return;
+    }
+    const id = beginDesignJob(prompt, quantityOf(req.body?.quantity));
+    sendDesign(res, 202, { jobId: id, status: "pending" });
   });
 });
 
-app.post("/api/design", rateLimit, async (req, res) => {
-  const prompt = cleanPrompt(req.body?.prompt);
-  if (!prompt) {
-    res.status(400).json({ error: "Describe the piece you want, then press Design." });
-    return;
-  }
-  if (!modelConfigured()) {
-    res.status(503).json({
-      error: DESIGN_UNAVAILABLE,
-      code: "MODEL_UNAVAILABLE",
-    });
-    return;
-  }
-  try {
-    const envelope = await designFromPrompt(prompt);
-    let recipe = envelope.recipe;
-    let requested: GeometryRecipe | undefined;
-    if (!envelope.manufacturable && envelope.closestBuildable) {
-      requested = envelope.recipe;
-      recipe = envelope.closestBuildable;
-    }
-    const result = await realizeRecipe(recipe, quantityOf(req.body?.quantity), true);
-    if (requested) {
-      result.requestedRecipe = requested;
-      result.manufacturing.closestNote =
-        envelope.manufacturingNotes ||
-        result.manufacturing.closestNote ||
-        "The original request could not be manufactured as described, so this is the closest buildable version of the same design.";
-    } else if (envelope.manufacturingNotes && result.manufacturing.closestNote) {
-      result.manufacturing.closestNote += " " + envelope.manufacturingNotes;
-    }
-    res.json(publicDesign(result));
-  } catch (error) {
-    if (error instanceof ModelUnavailableError) {
-      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
-      return;
-    }
-    console.error(error);
-    res.status(500).json({ error: DESIGN_UNAVAILABLE });
-  }
+app.post("/api/jobs", (req, res) => {
+  const jobId = typeof req.body?.jobId === "string" ? req.body.jobId.trim() : "";
+  const job = readJob(jobId);
+  res.status(job.status).json(job.body);
+});
+
+app.get("/api/jobs/:id", (req, res) => {
+  const job = readJob(String(req.params.id || ""));
+  res.status(job.status).json(job.body);
 });
 
 app.post("/api/revise", rateLimit, async (req, res) => {
-  if (!modelConfigured()) {
-    res.status(503).json({
-      error: DESIGN_UNAVAILABLE,
-      code: "MODEL_UNAVAILABLE",
-    });
+  const jobId = typeof req.body?.jobId === "string" ? req.body.jobId.trim() : "";
+  if (jobId) {
+    const job = readJob(jobId);
+    res.status(job.status).json(job.body);
     return;
   }
-  const instruction = cleanPrompt(req.body?.instruction);
-  if (!instruction) {
-    res.status(400).json({ error: "Describe the change you want." });
+  const started = await beginReviseJob(req.body);
+  if ("failure" in started) {
+    res.status(started.failure.status).json(started.failure.body);
     return;
   }
-  try {
-    const current = validateRecipe(req.body?.recipe, cleanPrompt(req.body?.recipe?.sourcePrompt) || "custom piece");
-    const envelope = await reviseDesign(
-      current,
-      instruction,
-      typeof req.body?.partId === "string" ? req.body.partId : undefined,
-      typeof req.body?.partName === "string" ? req.body.partName : undefined,
-    );
-    const result = await realizeRecipe(envelope.recipe, quantityOf(req.body?.quantity), true);
-    res.json(publicDesign(result));
-  } catch (error) {
-    if (error instanceof ModelUnavailableError) {
-      res.status(503).json({ error: DESIGN_UNAVAILABLE, code: "MODEL_UNAVAILABLE" });
-      return;
-    }
-    console.error(error);
-    res.status(500).json({ error: DESIGN_UNAVAILABLE });
-  }
+  res.status(202).json({ jobId: started.jobId, status: "pending" });
 });
 
 app.post("/api/rebuild", async (req, res) => {
-  try {
-    const recipe = validateRecipe(req.body?.recipe, cleanPrompt(req.body?.recipe?.sourcePrompt) || "custom piece");
-    if (typeof req.body?.material === "string") {
-      recipe.material = req.body.material;
-    }
-    if (req.body?.color && typeof req.body.color === "object") {
-      recipe.color = {
-        name: String(req.body.color.name || recipe.color.name).slice(0, 40),
-        hex: String(req.body.color.hex || recipe.color.hex),
-      };
-    }
-    const validated = validateRecipe(recipe, recipe.sourcePrompt);
-    if (typeof req.body?.material === "string") {
-      const { MATERIAL_MAP, isMaterialId } = await import("../src/engine/materials");
-      const nextMaterial = String(req.body.material);
-      if (isMaterialId(nextMaterial)) {
-        validated.material = nextMaterial;
-        validated.process = MATERIAL_MAP[nextMaterial].process;
-        validated.exportKind = MATERIAL_MAP[nextMaterial].fileKind;
-      }
-    }
-    const result = await realizeRecipe(validated, quantityOf(req.body?.quantity), false);
-    res.json(publicDesign(result));
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not rebuild that design.";
-    res.status(400).json({ error: message });
-  }
+  const result = await fulfillRebuild(req.body);
+  res.status(result.status).json(result.body);
 });
 
 app.post("/api/quote", (req, res) => {
@@ -178,17 +158,28 @@ app.post("/api/order", (req, res) => {
   });
 });
 
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "That design endpoint was not found.", code: "NOT_FOUND" });
+});
+
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(error instanceof Error ? error.message : "Server error.");
+  res.status(500).json({ error: "The design server failed while handling the request.", code: "SERVER_ERROR" });
+});
+
 if (process.env.NODE_ENV === "production") {
   const dist = path.resolve(__dirname, "../dist");
   app.use(express.static(dist));
-  app.get("*", (_req, res) => {
+  app.get("/{*splat}", (_req, res) => {
     res.sendFile(path.join(dist, "index.html"));
   });
 }
 
-app.listen(PORT, "127.0.0.1", () => {
-  console.log("Fieldform server on http://127.0.0.1:" + PORT);
+const HOST = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
+
+app.listen(PORT, HOST, () => {
+  console.log("Fieldform server on http://" + HOST + ":" + PORT);
   if (!modelConfigured()) {
-    console.log("ANTHROPIC_API_KEY is not set. Design requests will stay unavailable.");
+    console.log("Design service is not configured. Design requests will stay unavailable.");
   }
 });

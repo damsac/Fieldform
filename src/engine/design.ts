@@ -1,9 +1,9 @@
-import { buildMesh, dimensionsOf } from "./build";
-import { exportDesign } from "./export";
-import { closestBuildable, evaluateManufacturing } from "./manufacturing";
-import { MATERIAL_MAP } from "./materials";
-import { quoteDesign } from "./pricing";
-import type { DesignResult, GeometryRecipe } from "./types";
+import { buildMesh, dimensionsOf } from "./build.js";
+import { exportDesign } from "./export.js";
+import { closestBuildable, evaluateManufacturing } from "./manufacturing.js";
+import { MATERIAL_MAP } from "./materials.js";
+import { quoteDesign } from "./pricing.js";
+import type { DesignResult, GeometryRecipe } from "./types.js";
 
 export async function realizeRecipe(
   recipe: GeometryRecipe,

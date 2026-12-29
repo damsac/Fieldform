@@ -1,5 +1,5 @@
 import type { CrossSection, Manifold, ManifoldToplevel } from "manifold-3d";
-import { loadManifold } from "./manifold";
+import { loadManifold } from "./manifold.js";
 import type {
   AdditiveOp,
   Axis,
@@ -12,7 +12,7 @@ import type {
   Triangle,
   Vec2,
   Vec3,
-} from "./types";
+} from "./types.js";
 
 const QUALITY = { minAngle: 12, minEdgeLength: 1.2 };
 
@@ -84,10 +84,18 @@ function extrudeProfile(wasm: ManifoldToplevel, pts: Vec2[], height: number, hol
   return polygon(wasm, pts, holes).extrude(Math.max(0.4, height), 0, 0, 1, true);
 }
 
+function edgeRound(size: Vec3, requested: number): number {
+  if (requested > 0.4) return requested;
+  const shortest = Math.min(size[0], size[1], size[2]);
+  if (shortest < 8) return 0;
+  return Math.min(2.4, Math.max(0.9, shortest * 0.04));
+}
+
 function boxSolid(wasm: ManifoldToplevel, size: Vec3, round = 0): Manifold {
   const [sx, sy, sz] = size.map((n) => Math.max(0.4, Math.abs(n))) as Vec3;
-  if (round > 0.4) {
-    return roundedRect(wasm, sx, sy, round).extrude(sz, 0, 0, 1, true);
+  const radius = edgeRound([sx, sy, sz], round);
+  if (radius > 0.4) {
+    return roundedRect(wasm, sx, sy, radius).extrude(sz, 0, 0, 1, true);
   }
   return wasm.Manifold.cube([sx, sy, sz], true);
 }
@@ -376,7 +384,7 @@ function additiveSolid(wasm: ManifoldToplevel, op: AdditiveOp): Manifold | null 
     }
     case "engrave": {
       const size = op.size ?? [180, 70];
-      const depth = op.depth ?? 3;
+      const depth = Math.max(op.depth ?? 3, 3.6);
       const profile = motifProfile(op.motif ?? "mountain", size, op.profile);
       const relief = extrudeProfile(wasm, profile, depth);
       return placeOnFace(relief, op.face ?? "+y", atOf(op));

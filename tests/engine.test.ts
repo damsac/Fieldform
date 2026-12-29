@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { realizeRecipe } from "../src/engine/design";
+import { materialsForRecipe } from "../src/engine/materials";
 import { validateRecipe } from "../src/engine/validate";
 import type { GeometryRecipe } from "../src/engine/types";
 
@@ -175,4 +176,35 @@ test("oversize nylon design is scaled as the same piece", async () => {
   const result = await realizeRecipe(huge, 1, false);
   assert.ok(Math.max(result.dimensionsMm.length, result.dimensionsMm.width, result.dimensionsMm.height) <= 320);
   assert.ok(result.manufacturing.adjustments.length > 0);
+});
+
+test("material choices stay in the designed piece's family", () => {
+  const rack = materialsForRecipe({ material: "alu_5052", process: "cnc" }).map((material) => material.id);
+  assert.deepEqual(rack, ["alu_5052", "ti_gr5"]);
+  const bag = materialsForRecipe({ material: "xpac_vx21", process: "sew" }).map((material) => material.id);
+  assert.deepEqual(bag, ["ultra_200x", "xpac_vx21", "cordura_1000d", "waxed_canvas"]);
+  const listed = materialsForRecipe({
+    material: "alu_5052",
+    process: "sheet",
+    materials: ["alu_5052", "birch_plywood", "ultra_200x"],
+  }).map((material) => material.id);
+  assert.deepEqual(listed, ["alu_5052"]);
+});
+
+test("a compact recipe with short keys validates as the same piece", () => {
+  const recipe = validateRecipe(
+    {
+      t: "Camp drawer",
+      p: "print",
+      m: "sls_nylon",
+      c: ["Charcoal", "#3A4048"],
+      w: 2,
+      parts: [{ id: "box", n: "Drawer box", solids: [{ o: "box", sz: [120, 80, 40], at: [0, 0, 20] }] }],
+    },
+    "a single camp kitchen drawer box",
+  );
+  assert.equal(recipe.title, "Camp drawer");
+  assert.equal(recipe.parts[0]?.name, "Drawer box");
+  assert.equal(recipe.parts[0]?.solids[0]?.op, "box");
+  assert.equal(recipe.color.hex, "#3A4048");
 });

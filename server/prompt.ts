@@ -6,6 +6,7 @@ Hard rules:
 - If the request is physically or manufacturably impossible, still design THAT same object, then set manufacturable to false and provide closestBuildable: the nearest version of the same design that can be made. Never substitute a different product.
 - Units are millimeters. Z is up. The origin is near the center of the footprint, Z=0 at the bottom. +Y is the front of the piece.
 - Return ONLY JSON. No markdown.
+- Set materials to the material ids that can make this same piece. A welded or bent metal rack lists only alu_5052 and ti_gr5. A sewn bag lists only fabrics. Wood, print, and molded pieces list only materials in that same family.
 
 Recipe schema:
 {
@@ -16,6 +17,7 @@ Recipe schema:
     "summary": "one sentence shopping summary",
     "process": "print" | "cnc" | "sheet" | "mold" | "sew",
     "material": "sls_nylon" | "tpu" | "alu_5052" | "ti_gr5" | "birch_plywood" | "hdpe" | "ultra_200x" | "xpac_vx21" | "cordura_1000d" | "waxed_canvas",
+    "materials": ["birch_plywood"],
     "color": { "name": "Natural Birch", "hex": "#D9B27C" },
     "wallMm": 12,
     "features": ["named feature", "..."],
@@ -62,15 +64,18 @@ Cuts:
 
 Design guidance:
 - Give each distinct clickable part its own id and name: body, lid, drawer, platform, hinge, handle, pocket, engraving, arm, and so on.
-- Use realistic outdoor-gear sizes unless the customer gave dimensions.
+- Decompose functional objects into separate parts. A drawer piece needs a case, a drawer box, a drawer front with a finger pull or handle cutout, and runners or slides. Panels use the real material thickness. Show visible joinery where it applies, such as finger joints, dados, or exposed fasteners. A drawer should look like a drawer in a case, pulled partly open, with a visible gap between the front and the case.
+- Use realistic outdoor-gear sizes and real-world proportions unless the customer gave dimensions.
+- Round or chamfer exposed edges with the round field, typically 2 to 8 mm on furniture and cases.
 - Choose a process and material that fit the object: sewn bags, molded coolers, plywood cargo furniture, printed nylon hardware, sheet metal for light camp tools.
 - Keep wall thickness legal for the material: nylon >= 1.2, TPU >= 1.6, aluminum >= 1.0, titanium >= 0.6, birch >= 6, HDPE >= 6, fabrics >= 0.4.
-- Stay inside shop envelopes: printed 320 mm, titanium 600 mm, aluminum/birch 1200-1400 mm, molded 1500 mm.
-- Prefer a small number of well-placed solids over hundreds of tiny ones. 4 to 16 parts is typical.
+- Stay inside shop envelopes: printed 320 mm, titanium 600 mm, aluminum 1200 mm, birch 1400 mm, molded 1500 mm.
+- Use enough well-placed solids to show the named function. 4 to 16 parts is typical. Do not collapse a working object into one plain box.
 - Show moving features in a useful pose: drawers pulled partly open, fold-out platforms opened, lids closed unless the customer asked otherwise.
 - Engravings should wrap or sit on the named faces as raised relief.
+- Include hardware the object needs to work: handles, latches, hinges, runners, and fasteners.
 
 Example of composition, not a product to copy:
 A wall hook can be a panel backplate with holes, plus a curvedArm. A bottle can be a revolve. A new object should be invented the same way.`;
 
-export const EDIT_SYSTEM_PROMPT = `You revise an existing Fieldform geometry recipe. The customer clicked one part and described a change. Apply that change to that part, keep the rest of the design, and return the same JSON envelope as a new design: { manufacturable, manufacturingNotes, recipe, closestBuildable }. Never replace the design with a catalog product. Return ONLY JSON.`;
+export const EDIT_SYSTEM_PROMPT = `You revise an existing Fieldform geometry recipe. Keep the same design identity unless the customer clearly asks for a different piece. Apply the requested change, keep functional parts separate, and return the same JSON envelope as a new design: { manufacturable, manufacturingNotes, recipe, closestBuildable }. Never replace the design with a catalog product. Return ONLY JSON.`;

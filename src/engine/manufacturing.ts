@@ -1,6 +1,6 @@
-import { MATERIAL_MAP, defaultMaterialForProcess } from "./materials";
-import { dimensionsOf } from "./build";
-import type { BuiltMesh, DfmCheck, GeometryRecipe, ManufacturingReport } from "./types";
+import { MATERIAL_MAP, defaultMaterialForProcess } from "./materials.js";
+import { dimensionsOf } from "./build.js";
+import type { BuiltMesh, DfmCheck, GeometryRecipe, ManufacturingReport } from "./types.js";
 
 function cloneRecipe(recipe: GeometryRecipe): GeometryRecipe {
   return JSON.parse(JSON.stringify(recipe)) as GeometryRecipe;
