@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import Studio from "./Studio";
 import { readDesignResult, type ApiDesign } from "./designGuard";
-import { designFailureNotice, readDesignPayload } from "./designResponse";
+import { designFailureNotice, diagnosticNotice, readDesignPayload, withElapsed } from "./designResponse";
 import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
 import type { ColorSpec, MaterialId } from "./engine/types";
 import { errorText, textOf } from "./text";
@@ -51,18 +51,21 @@ function isFailurePayload(payload: unknown): boolean {
 async function waitForJob(jobId: string): Promise<unknown> {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
+    const startedAt = performance.now();
     const response = await fetch("/api/design", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ jobId }),
     });
     const payload = (await readDesignPayload(response)) as { status?: string; result?: unknown };
+    const elapsedMs = performance.now() - startedAt;
     if (!response.ok || isFailurePayload(payload)) {
       throw new Error(
         designFailureNotice(
           payload,
           "The design server returned HTTP " + response.status + " without a design result.",
           errorText,
+          elapsedMs,
         ),
       );
     }
@@ -113,6 +116,7 @@ export default function App() {
     setPrompt(request);
     setBusy(true);
     setNotice("");
+    const startedAt = performance.now();
     try {
       const response = await fetch("/api/design", {
         method: "POST",
@@ -120,12 +124,14 @@ export default function App() {
         body: JSON.stringify({ prompt: request, quantity }),
       });
       const started = (await readDesignPayload(response)) as { jobId?: string };
+      const elapsedMs = performance.now() - startedAt;
       if (!response.ok || isFailurePayload(started)) {
         setNotice(
           designFailureNotice(
             started,
             "The design server returned HTTP " + response.status + " without a design result.",
             errorText,
+            elapsedMs,
           ),
         );
         return;
@@ -136,11 +142,43 @@ export default function App() {
       }
       applyDesign(started);
     } catch (error) {
-      setNotice(textOf(error instanceof Error ? error.message : error, "Could not reach the design server."));
+      setNotice(
+        withElapsed(
+          textOf(error instanceof Error ? error.message : error, "Could not reach the design server."),
+          performance.now() - startedAt,
+        ),
+      );
     } finally {
       setBusy(false);
     }
   };
+
+  const runDiagnostic = async (kind: "ping" | "geometry" | "claude") => {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    const startedAt = performance.now();
+    try {
+      const response = await fetch("/api/design", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ diagnostic: kind }),
+      });
+      const payload = await readDesignPayload(response);
+      setNotice(diagnosticNotice(payload, performance.now() - startedAt));
+    } catch (error) {
+      setNotice(
+        withElapsed(
+          textOf(error instanceof Error ? error.message : error, "Could not reach the design server."),
+          performance.now() - startedAt,
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const showDiag = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("diag") === "1";
 
   const rebuild = async (next: { material?: MaterialId; color?: ColorSpec; quantity?: 1 | 5 | 25 }) => {
     if (!design) return;
@@ -283,6 +321,19 @@ export default function App() {
             </button>
           ))}
         </div>
+        {showDiag && (
+          <div className="ff-diag">
+            <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("ping")}>
+              Ping
+            </button>
+            <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("geometry")}>
+              Geometry
+            </button>
+            <button type="button" className="ff-chip" disabled={busy} onClick={() => void runDiagnostic("claude")}>
+              Claude
+            </button>
+          </div>
+        )}
       </section>
 
       {!design && (

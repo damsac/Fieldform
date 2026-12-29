@@ -13,6 +13,7 @@ import {
   type DesignTiming,
 } from "./errors.js";
 import { designFromPrompt, modelConfigured, reviseDesign } from "./model.js";
+import { diagnosticKind, runDiagnostic } from "./diagnostic.js";
 import {
   assertMeshFits,
   assertRecipeFits,
@@ -239,6 +240,8 @@ export async function fulfillDesign(body: unknown, caller = "published"): Promis
   const clock = createDesignClock();
   try {
     const record = recordOf(body);
+    const diagnostic = diagnosticKind(record.diagnostic);
+    if (diagnostic) return runDiagnostic(diagnostic, clock);
     const jobId = typeof record.jobId === "string" ? record.jobId.trim() : "";
     if (jobId) return withTiming(readJob(jobId), clock.snapshot());
     const prompt = cleanPrompt(record.prompt);

@@ -95,11 +95,51 @@ export function timingNotice(payload: unknown): string {
   );
 }
 
-export function designFailureNotice(payload: unknown, fallback: string, errorText: (payload: unknown, fallback: string) => string): string {
+export function elapsedNotice(elapsedMs: number): string {
+  const seconds = Math.max(0, elapsedMs) / 1000;
+  return "after " + seconds.toFixed(1) + " s";
+}
+
+export function withElapsed(notice: string, elapsedMs: number): string {
+  const elapsed = "After " + (Math.max(0, elapsedMs) / 1000).toFixed(1) + " s.";
+  if (!notice) return elapsed;
+  if (notice.includes(elapsed) || notice.includes(elapsedNotice(elapsedMs))) return notice;
+  const trimmed = notice.trim();
+  return (trimmed.endsWith(".") ? trimmed : trimmed + ".") + " " + elapsed;
+}
+
+export function designFailureNotice(
+  payload: unknown,
+  fallback: string,
+  errorText: (payload: unknown, fallback: string) => string,
+  elapsedMs?: number,
+): string {
   const text = errorText(payload, fallback);
   const timing = timingNotice(payload);
-  if (!timing || text.includes(timing)) return text;
-  return text + " " + timing;
+  const withTiming = !timing || text.includes(timing) ? text : text + " " + timing;
+  return elapsedMs === undefined ? withTiming : withElapsed(withTiming, elapsedMs);
+}
+
+export function diagnosticNotice(payload: unknown, elapsedMs: number): string {
+  if (!payload || typeof payload !== "object") {
+    return withElapsed("The diagnostic returned an unreadable result.", elapsedMs);
+  }
+  const record = payload as Record<string, unknown>;
+  const kind = typeof record.diagnostic === "string" ? record.diagnostic : "unknown";
+  if (record.ok === true) {
+    const bits = ["Diagnostic " + kind + " returned JSON."];
+    if (kind === "geometry" && typeof record.triangles === "number") bits.push(record.triangles + " triangles.");
+    if (kind === "claude" && typeof record.reply === "string" && record.reply) bits.push("Claude replied: " + record.reply);
+    const timing = timingNotice(payload);
+    if (timing) bits.push(timing);
+    return withElapsed(bits.join(" "), elapsedMs);
+  }
+  const failure = designFailureNotice(payload, "The diagnostic failed.", (value, fallback) => {
+    if (!value || typeof value !== "object") return fallback;
+    const error = (value as Record<string, unknown>).error;
+    return typeof error === "string" && error.trim() ? error : fallback;
+  }, elapsedMs);
+  return failure.startsWith("Diagnostic ") ? failure : "Diagnostic " + kind + " failed. " + failure;
 }
 
 export async function readDesignPayload(response: Response): Promise<unknown> {

@@ -63,7 +63,13 @@ function callBudgetMs(clock?: DesignClock): number {
   return remaining;
 }
 
-async function requestModel(system: string, user: string, structured: boolean, clock?: DesignClock): Promise<Response> {
+async function requestModel(
+  system: string,
+  user: string,
+  structured: boolean,
+  clock?: DesignClock,
+  maxTokens = 12000,
+): Promise<Response> {
   const key = process.env.ANTHROPIC_API_KEY?.trim();
   if (!key) throw keyMissingError();
 
@@ -79,7 +85,7 @@ async function requestModel(system: string, user: string, structured: boolean, c
       },
       body: JSON.stringify({
         model: MODEL_ID,
-        max_tokens: 12000,
+        max_tokens: maxTokens,
         system,
         messages: [{ role: "user", content: user }],
         ...(structured
@@ -161,6 +167,24 @@ function parseEnvelope(raw: unknown, sourcePrompt: string): ModelEnvelope {
     if (error instanceof DesignError) throw error;
     throw claudeResponseInvalidError();
   }
+}
+
+export function designModelId(): string {
+  return MODEL_ID;
+}
+
+export async function pingClaude(clock?: DesignClock): Promise<{ httpStatus: number; text: string }> {
+  const response = await requestModel("Reply with the single word ok.", "ping", false, clock, 16);
+  if (!response.ok) {
+    throw claudeRejectedError(response.status);
+  }
+  let payload: { content?: unknown };
+  try {
+    payload = (await response.json()) as { content?: unknown };
+  } catch {
+    throw claudeResponseInvalidError();
+  }
+  return { httpStatus: response.status, text: textFromContent(payload.content).slice(0, 80) };
 }
 
 export async function designFromPrompt(prompt: string, clock?: DesignClock): Promise<ModelEnvelope> {

@@ -7,6 +7,7 @@ import {
   beginDesignJob,
   beginReviseJob,
   cleanPrompt,
+  fulfillDesign,
   fulfillRebuild,
   healthBody,
   quantityOf,
@@ -54,6 +55,13 @@ function sendDesign(res: express.Response, status: number, body: Record<string, 
 }
 
 app.post("/api/design", (req, res) => {
+  const diagnostic = typeof req.body?.diagnostic === "string" ? req.body.diagnostic.trim() : "";
+  if (diagnostic) {
+    void fulfillDesign(req.body, clientIp(req)).then((result) => {
+      sendDesign(res, result.status, (result.body && typeof result.body === "object" ? result.body : { error: "Diagnostic failed." }) as Record<string, unknown>);
+    });
+    return;
+  }
   const jobId = typeof req.body?.jobId === "string" ? req.body.jobId.trim() : "";
   if (jobId) {
     const job = readJob(jobId);

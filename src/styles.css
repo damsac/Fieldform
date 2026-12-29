@@ -73,13 +73,15 @@ button { cursor: pointer; }
   font-size: 13.5px;
 }
 
-.ff-starters {
+.ff-starters, .ff-diag {
   display: flex;
   gap: 6px;
   margin-top: 12px;
   overflow-x: auto;
   padding-bottom: 4px;
 }
+
+.ff-diag { margin-top: 8px; }
 
 .ff-chip {
   padding: 6px 13px;
