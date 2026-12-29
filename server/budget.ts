@@ -16,14 +16,14 @@ export interface DesignClock {
   snapshot(): DesignTiming;
 }
 
-export const DESIGN_DEADLINE_MS = 50_000;
+export const DESIGN_DEADLINE_MS = 55_000;
 export const MIN_CLAUDE_RETRY_MS = 20_000;
-export const DESIGN_MAX_TOKENS = 5_000;
-export const DESIGN_EFFORT = "low";
+export const DESIGN_MAX_TOKENS = 12_000;
+export const DESIGN_EFFORT = "high";
 export const MIN_GEOMETRY_MS = 1_000;
-export const MAX_DESIGN_PARTS = 12;
-export const MAX_DESIGN_SOLIDS = 48;
-export const MAX_TRIANGLES = 10_000;
+export const MAX_DESIGN_PARTS = 16;
+export const MAX_DESIGN_SOLIDS = 72;
+export const MAX_TRIANGLES = 24_000;
 export const MAX_RESPONSE_BYTES = 3_500_000;
 
 function envNumber(name: string, fallback: number, min: number, max: number): number {
@@ -41,7 +41,7 @@ export function minClaudeRetryMs(): number {
 }
 
 export function slowDiagnosticMs(): number {
-  return envNumber("DESIGN_SLOW_MS", 45_000, 50, 50_000);
+  return envNumber("DESIGN_SLOW_MS", 45_000, 50, 55_000);
 }
 
 export function maxTriangles(): number {

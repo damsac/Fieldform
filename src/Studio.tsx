@@ -14,16 +14,16 @@ interface StudioProps {
 
 const DESIGN_STEPS = ["Reading your idea", "Shaping parts", "Checking it can be built"];
 
-function materialParams(id: MaterialId | undefined): { roughness: number; metalness: number } {
-  if (id === "alu_5052") return { roughness: 0.22, metalness: 0.94 };
-  if (id === "ti_gr5") return { roughness: 0.28, metalness: 0.9 };
-  if (id === "birch_plywood") return { roughness: 0.7, metalness: 0.02 };
-  if (id === "hdpe") return { roughness: 0.46, metalness: 0.03 };
+function materialParams(id: MaterialId | undefined): { roughness: number; metalness: number; look: number } {
+  if (id === "alu_5052") return { roughness: 0.22, metalness: 0.94, look: 2 };
+  if (id === "ti_gr5") return { roughness: 0.28, metalness: 0.9, look: 2 };
+  if (id === "birch_plywood") return { roughness: 0.62, metalness: 0.02, look: 1 };
+  if (id === "hdpe") return { roughness: 0.46, metalness: 0.03, look: 0 };
   if (id === "ultra_200x" || id === "xpac_vx21" || id === "cordura_1000d" || id === "waxed_canvas") {
-    return { roughness: 0.9, metalness: 0 };
+    return { roughness: 0.88, metalness: 0, look: 3 };
   }
-  if (id === "tpu") return { roughness: 0.52, metalness: 0.02 };
-  return { roughness: 0.64, metalness: 0.04 };
+  if (id === "tpu") return { roughness: 0.52, metalness: 0.02, look: 0 };
+  return { roughness: 0.64, metalness: 0.04, look: 0 };
 }
 
 const PBR_VERT = `
@@ -49,11 +49,27 @@ uniform vec3 albedo;
 uniform float roughness;
 uniform float metalness;
 uniform float selected;
+uniform float look;
 uniform vec3 keyDir;
 uniform vec3 fillDir;
 uniform vec3 rimDir;
 uniform sampler2D shadowMap;
 uniform float shadowEnabled;
+
+float hash21(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise21(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 
 float distributionGGX(float NdotH, float rough) {
   float a = rough * rough;
@@ -72,19 +88,19 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
   return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
 }
 
-vec3 brdfLight(vec3 N, vec3 V, vec3 L, vec3 radiance, float shadow) {
+vec3 brdfLight(vec3 N, vec3 V, vec3 L, vec3 radiance, float shadow, vec3 tint, float rough) {
   vec3 H = normalize(V + L);
   float NdotL = max(dot(N, L), 0.0);
   float NdotV = max(dot(N, V), 0.0);
   float NdotH = max(dot(N, H), 0.0);
   float VdotH = max(dot(V, H), 0.0);
-  vec3 F0 = mix(vec3(0.04), albedo, metalness);
+  vec3 F0 = mix(vec3(0.04), tint, metalness);
   vec3 F = fresnelSchlick(VdotH, F0);
-  float D = distributionGGX(NdotH, max(roughness, 0.04));
-  float G = geometrySchlick(NdotV, roughness) * geometrySchlick(NdotL, roughness);
+  float D = distributionGGX(NdotH, max(rough, 0.04));
+  float G = geometrySchlick(NdotV, rough) * geometrySchlick(NdotL, rough);
   vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 0.0001);
   vec3 kd = (1.0 - F) * (1.0 - metalness);
-  return (kd * albedo / 3.14159265 + spec) * radiance * NdotL * shadow;
+  return (kd * tint / 3.14159265 + spec) * radiance * NdotL * shadow;
 }
 
 float sampleShadow(vec4 coord) {
@@ -108,11 +124,34 @@ void main() {
   vec3 N = normalize(vNormal);
   vec3 V = normalize(cameraPos - vWorld);
   float shadow = sampleShadow(vShadowCoord);
-  vec3 color = albedo * mix(0.22, 0.10, metalness);
-  color += mix(vec3(0.10), albedo, 0.45) * metalness * 0.42;
-  color += brdfLight(N, V, normalize(keyDir), vec3(2.55, 2.50, 2.42), shadow);
-  color += brdfLight(N, V, normalize(fillDir), vec3(0.95, 1.02, 1.12), 1.0);
-  color += brdfLight(N, V, normalize(rimDir), vec3(1.05, 1.08, 1.15), 1.0);
+  vec3 shaded = albedo;
+  float rough = roughness;
+  if (look > 0.5 && look < 1.5) {
+    float grain = noise21(vWorld.xy * 18.0) * 0.55 + noise21(vWorld.xz * 42.0) * 0.45;
+    float rings = 0.5 + 0.5 * sin(vWorld.x * 28.0 + grain * 6.0);
+    shaded *= mix(0.82, 1.08, rings);
+    float edge = 1.0 - abs(N.z);
+    float plies = 0.5 + 0.5 * sin(vWorld.z * 90.0);
+    shaded = mix(shaded, shaded * mix(0.72, 1.05, plies), smoothstep(0.35, 0.85, edge));
+    rough = mix(roughness, 0.48, 0.25);
+  } else if (look > 1.5 && look < 2.5) {
+    vec3 brush = normalize(vec3(1.0, 0.15, 0.0));
+    float streak = noise21(vec2(dot(vWorld, brush) * 8.0, dot(vWorld, vec3(-brush.y, brush.x, 0.0)) * 70.0));
+    shaded *= mix(0.88, 1.08, streak);
+    rough = mix(0.16, 0.34, streak);
+  } else if (look > 2.5) {
+    float weave = abs(sin(vWorld.x * 70.0)) * abs(sin(vWorld.y * 70.0));
+    shaded *= mix(0.9, 1.06, weave);
+    rough = mix(roughness, 0.78, weave * 0.35);
+  }
+  float edge = length(fwidth(N));
+  shaded *= 1.0 - smoothstep(0.08, 0.45, edge) * 0.18;
+  vec3 color = shaded * mix(0.22, 0.10, metalness);
+  color += mix(vec3(0.10), shaded, 0.45) * metalness * 0.42;
+  color += brdfLight(N, V, normalize(keyDir), vec3(2.55, 2.50, 2.42), shadow, shaded, rough);
+  color += brdfLight(N, V, normalize(fillDir), vec3(0.95, 1.02, 1.12), 1.0, shaded, rough);
+  color += brdfLight(N, V, normalize(rimDir), vec3(1.05, 1.08, 1.15), 1.0, shaded, rough);
+  color += shaded * pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.12;
   if (selected > 0.5) color = mix(color, color + vec3(0.16, 0.20, 0.14), 0.55);
   color = color / (color + vec3(1.0));
   color = pow(color, vec3(1.0 / 2.2));
@@ -378,6 +417,7 @@ export default function Studio({ mesh, recipe, selectedPart, onSelectPart, desig
             albedo: { value: new THREE.Color(group.color) },
             roughness: { value: look.roughness },
             metalness: { value: look.metalness },
+            look: { value: look.look },
             selected: { value: selectedPart === group.partId ? 1 : 0 },
             keyDir: { value: new THREE.Vector3(-2.6, -3.1, 4.8) },
             fillDir: { value: new THREE.Vector3(3.2, 1.6, 2.1) },

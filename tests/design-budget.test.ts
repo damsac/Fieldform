@@ -167,7 +167,7 @@ test("an invalid Claude reply is retried when enough time remains", async () => 
       res.end(JSON.stringify(claudeText(JSON.stringify(envelope()))));
     },
     async (_base, calls) => {
-      process.env.DESIGN_DEADLINE_MS = "50000";
+      process.env.DESIGN_DEADLINE_MS = "55000";
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "deadline-retry-ok");
       assert.equal(status, 200);
       assert.equal(calls(), 2);
@@ -179,7 +179,7 @@ test("an invalid Claude reply is retried when enough time remains", async () => 
 });
 
 test("a recipe that is too complex returns JSON and does not substitute a preset", async () => {
-  const parts = Array.from({ length: 16 }, (_, index) => ({
+  const parts = Array.from({ length: 17 }, (_, index) => ({
     id: "part-" + index,
     name: "Part " + index,
     solids: [{ op: "box", size: [20, 20, 20], at: [index * 24, 0, 10] }],
@@ -312,8 +312,8 @@ test("a compact Claude recipe still builds the requested piece", async () => {
       const { payload } = await postDesign("a single camp kitchen drawer box", "compact-sse");
       assert.equal((payload.recipe as { title?: string } | undefined)?.title, "Camp drawer");
       assert.equal(seen.stream, true);
-      assert.equal(seen.max_tokens, 5000);
-      assert.equal(seen.effort, "low");
+      assert.equal(seen.max_tokens, 12000);
+      assert.equal(seen.effort, "high");
       assertTiming(payload);
     },
   );
