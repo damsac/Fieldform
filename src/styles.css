@@ -162,8 +162,7 @@ button { cursor: pointer; }
   border-radius: 20px;
   overflow: hidden;
   border: 1px solid #e2e6ee;
-  background:
-    radial-gradient(120% 80% at 50% 18%, #fbfaf7 0%, #f3f1eb 42%, #e7e4dc 100%);
+  background: #e7e2d8;
   touch-action: none;
 }
 
