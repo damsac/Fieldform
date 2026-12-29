@@ -46,6 +46,7 @@ const recipe = {
     s: { type: "string" },
     p: { type: "string" },
     m: { type: "string" },
+    mats: { type: "array", items: { type: "string" } },
     c: { type: "array", items: { type: "string" } },
     w: { type: "number" },
     parts: {

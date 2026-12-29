@@ -1,5 +1,5 @@
 import { expandCompactRecipe } from "./compact.js";
-import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId } from "./materials.js";
+import { MATERIAL_MAP, defaultMaterialForProcess, isMaterialId, materialsForRecipe } from "./materials.js";
 import { textOf } from "../text.js";
 import type {
   AdditiveOp,
@@ -346,13 +346,18 @@ export function validateRecipe(raw: unknown, sourcePrompt: string): GeometryReci
   const highlights = Array.isArray(recipeObj.highlights)
     ? recipeObj.highlights.map((item) => str(item, "", 220)).filter(Boolean).slice(0, 8)
     : [];
+  const requestedMaterials = Array.isArray(recipeObj.materials)
+    ? recipeObj.materials.filter((item): item is MaterialId => typeof item === "string" && isMaterialId(item))
+    : [];
+  const processId = spec.processes.includes(process) ? process : spec.process;
   return {
     version: 1,
     title: str(recipeObj.title, "Custom outdoor piece", 90),
     summary: str(recipeObj.summary, "A custom piece designed from your description.", 280),
     sourcePrompt,
-    process: spec.processes.includes(process) ? process : spec.process,
+    process: processId,
     material,
+    materials: materialsForRecipe({ material, process: processId, materials: requestedMaterials }).map((item) => item.id),
     color: color(recipeObj.color, defaultColor),
     wallMm: num(recipeObj.wallMm, spec.minWallMm, 0.4, 80),
     parts,

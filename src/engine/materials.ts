@@ -259,6 +259,36 @@ export function materialsForProcess(process: ProcessId): MaterialSpec[] {
   return MATERIALS.filter((material) => material.processes.includes(process));
 }
 
+export type MaterialFamily = "print" | "metal" | "wood" | "mold" | "sew";
+
+export function materialFamily(id: MaterialId): MaterialFamily {
+  if (id === "alu_5052" || id === "ti_gr5") return "metal";
+  if (id === "sls_nylon" || id === "tpu") return "print";
+  if (id === "birch_plywood") return "wood";
+  if (id === "hdpe") return "mold";
+  return "sew";
+}
+
+export function materialsForRecipe(recipe: {
+  material: MaterialId;
+  process: ProcessId;
+  materials?: MaterialId[];
+}): MaterialSpec[] {
+  const family = materialFamily(recipe.material);
+  const designed = MATERIAL_MAP[recipe.material];
+  const compatible = MATERIALS.filter((material) => {
+    if (materialFamily(material.id) !== family) return false;
+    if (material.id === recipe.material) return true;
+    return material.processes.some((process) => designed.processes.includes(process) || process === recipe.process);
+  });
+  const requested = (recipe.materials ?? []).filter((id) => compatible.some((material) => material.id === id));
+  if (requested.length === 0) return compatible;
+  const allowed = new Set<MaterialId>(requested);
+  allowed.add(recipe.material);
+  const narrowed = compatible.filter((material) => allowed.has(material.id));
+  return narrowed.length > 0 ? narrowed : compatible;
+}
+
 export function defaultMaterialForProcess(process: ProcessId): MaterialSpec {
   return materialsForProcess(process)[0] ?? MATERIAL_MAP.sls_nylon;
 }

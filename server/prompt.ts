@@ -7,9 +7,10 @@ Rules:
 - Millimeters. Z up. Origin near the footprint center.
 - Use few solids. Short strings.
 - Omit unused fields.
+- Set mats to the material ids that can make this same piece. A welded or bent metal rack lists only alu_5052 and ti_gr5. A sewn bag lists only fabrics. Wood, print, and molded pieces list only materials in that same family.
 
 JSON:
-{"ok":true,"note":"","r":{"t":"title","s":"one short sentence","p":"print|cnc|sheet|mold|sew","m":"sls_nylon|tpu|alu_5052|ti_gr5|birch_plywood|hdpe|ultra_200x|xpac_vx21|cordura_1000d|waxed_canvas","c":["Charcoal","#3A4048"],"w":2,"parts":[{"id":"body","n":"Body","solids":[{"o":"box","sz":[40,30,20],"at":[0,0,10]}]}]},"c":null}
+{"ok":true,"note":"","r":{"t":"title","s":"one short sentence","p":"print|cnc|sheet|mold|sew","m":"sls_nylon|tpu|alu_5052|ti_gr5|birch_plywood|hdpe|ultra_200x|xpac_vx21|cordura_1000d|waxed_canvas","mats":["alu_5052","ti_gr5"],"c":["Charcoal","#3A4048"],"w":2,"parts":[{"id":"body","n":"Body","solids":[{"o":"box","sz":[40,30,20],"at":[0,0,10]}]}]},"c":null}
 
 Ops use short keys: o, sz, at, rot, r, wall, open, rad, rt, ht, ax, pr, holes, deg, path, th, out, ang, len, wid, rise, pull, mot, face, dep.
 Ops: box, hollowBox, cylinder, sphere, extrude, revolve, tube, panel, fold, curve, curvedArm, hinge, drawer, handle, latch, strap, pocket, rollTop, engrave.

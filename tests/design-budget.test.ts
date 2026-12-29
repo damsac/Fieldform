@@ -167,7 +167,7 @@ test("an invalid Claude reply is retried when enough time remains", async () => 
       res.end(JSON.stringify(claudeText(JSON.stringify(envelope()))));
     },
     async (_base, calls) => {
-      process.env.DESIGN_DEADLINE_MS = "25000";
+      process.env.DESIGN_DEADLINE_MS = "50000";
       const { status, payload } = await postDesign("a single camp kitchen drawer box", "deadline-retry-ok");
       assert.equal(status, 200);
       assert.equal(calls(), 2);

@@ -1,5 +1,5 @@
 import { realizeRecipe, publicDesign } from "../src/engine/design.js";
-import { isMaterialId, MATERIAL_MAP } from "../src/engine/materials.js";
+import { isMaterialId, MATERIAL_MAP, materialsForRecipe } from "../src/engine/materials.js";
 import { quoteDesign } from "../src/engine/pricing.js";
 import { validateRecipe } from "../src/engine/validate.js";
 import type { GeometryRecipe } from "../src/engine/types.js";
@@ -303,6 +303,10 @@ export async function fulfillRebuild(body: unknown): Promise<ActionResult> {
       };
     }
     if (typeof record.material === "string" && isMaterialId(record.material)) {
+      const allowed = materialsForRecipe(recipe).some((material) => material.id === record.material);
+      if (!allowed) {
+        return { status: 400, body: { error: "That material does not work for this design." } };
+      }
       recipe.material = record.material;
     }
     const validated = validateRecipe(recipe, recipe.sourcePrompt);

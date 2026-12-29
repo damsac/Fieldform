@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import Studio from "./Studio";
 import { readDesignResult, type ApiDesign } from "./designGuard";
 import { designFailureNotice, diagnosticNotice, readDesignPayload, withElapsed } from "./designResponse";
-import { colorsForMaterial, MATERIAL_MAP, MATERIALS } from "./engine/materials";
+import { colorsForMaterial, MATERIAL_MAP, materialsForRecipe } from "./engine/materials";
 import type { ColorSpec, MaterialId } from "./engine/types";
 import { errorText, textOf } from "./text";
 
@@ -268,17 +268,7 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const materials = recipe
-    ? MATERIALS.filter((material) => {
-        if (material.id === recipe.material) return true;
-        if (recipe.process === "sew") return material.process === "sew";
-        if (recipe.process === "print") return material.process === "print";
-        if (recipe.process === "sheet") return material.process === "sheet";
-        if (recipe.process === "cnc") return material.id === "birch_plywood" || material.id === "alu_5052";
-        if (recipe.process === "mold") return material.id === "hdpe" || material.id === "birch_plywood";
-        return false;
-      })
-    : [];
+  const materials = recipe ? materialsForRecipe(recipe) : [];
   const colors = recipe ? colorsForMaterial(recipe.material) : [];
 
   return (

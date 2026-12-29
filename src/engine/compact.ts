@@ -3,6 +3,7 @@ const RECIPE_KEYS: Record<string, string> = {
   s: "summary",
   p: "process",
   m: "material",
+  mats: "materials",
   c: "color",
   w: "wallMm",
   f: "features",

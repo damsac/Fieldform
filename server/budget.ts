@@ -16,8 +16,8 @@ export interface DesignClock {
   snapshot(): DesignTiming;
 }
 
-export const DESIGN_DEADLINE_MS = 25_000;
-export const MIN_CLAUDE_RETRY_MS = 12_000;
+export const DESIGN_DEADLINE_MS = 50_000;
+export const MIN_CLAUDE_RETRY_MS = 20_000;
 export const DESIGN_MAX_TOKENS = 5_000;
 export const DESIGN_EFFORT = "low";
 export const MIN_GEOMETRY_MS = 1_000;
